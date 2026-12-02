@@ -302,5 +302,33 @@ class OMQLingerTest < Minitest::Spec
         pull&.close
       end
     end
+
+
+    it "keeps the connection open until a heartbeating peer has read everything" do
+      Async do |task|
+        pull = OMQ::PULL.new
+        pull.recv_hwm           = 10
+        pull.heartbeat_interval = 0.01
+        port = pull.bind("tcp://127.0.0.1:0").port
+
+        push = OMQ::PUSH.new.tap { |s| s.linger = 5 }
+        push.connect("tcp://127.0.0.1:#{port}")
+        wait_connected(push, pull)
+
+        # More than the PULL's socket buffer holds: the rest waits in the
+        # PUSH's kernel after the PUSH closes.
+        2000.times { |i| push << "#{i} #{"x" * 1000}" }
+        closing = task.async { push.close }
+
+        # The PULL's PINGs reach the closed PUSH meanwhile.
+        sleep 0.3
+
+        received = 2000.times.map { pull.receive.first.split(" ").first.to_i }
+        assert_equal (0...2000).to_a, received
+        closing.wait
+      ensure
+        pull&.close
+      end
+    end
   end
 end

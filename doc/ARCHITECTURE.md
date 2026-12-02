@@ -144,7 +144,10 @@ Received parts are frozen binary strings.
 1. Stops listeners if any peer is connected.
 2. Drains send queues for up to `linger` (default forever, like libzmq). With
    no peer yet, listeners stay open so a late peer still gets the queue.
-3. Stops listeners and the socket barrier.
+3. Stops listeners and the socket barrier. A TCP or IPC connection then
+   shuts down its write side and reads until the peer closes too, for the
+   rest of the linger (10 s without a limit): bytes the peer sends to a
+   closed socket would reset it and discard unsent output.
 4. Closes routing queues: blocked and later `#receive` calls return nil,
    `#send` raises `OMQ::SocketClosedError`.
 5. Emits `:closed` and closes the monitor queue.

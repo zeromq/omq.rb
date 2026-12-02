@@ -422,6 +422,35 @@ module Protocol
       end
 
 
+      # Closes once the peer has read everything we sent. Flushes and
+      # shuts down the write side, then reads and discards until the
+      # peer's EOF or +timeout+. Bytes the peer sends meanwhile, such as
+      # a PING, would otherwise make our kernel reset the connection and
+      # discard what it hasn't sent yet.
+      #
+      # @param timeout [Numeric] seconds to wait for the peer's EOF
+      # @return [void]
+      def linger_close(timeout)
+        return unless @io.respond_to?(:close_write)
+
+        raw      = @io.respond_to?(:io) ? @io.io : @io
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+
+        @io.close_write
+
+        loop do
+          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+          break unless remaining.positive? && raw.wait_readable(remaining)
+          break if raw.read_nonblock(16_384, exception: false).nil?
+        end
+      rescue IOError, SystemCallError
+        # the peer reset the connection, or it is closed
+      ensure
+        close
+      end
+
+
       # @return [Boolean] whether a frame write is in progress
       def writing?
         @mutex.locked?

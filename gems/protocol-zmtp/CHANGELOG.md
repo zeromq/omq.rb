@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `Connection#linger_close(timeout)`: flushes and shuts down the write side,
+  reads and discards until the peer's EOF or the timeout, then closes.
+
 ## [0.11.0] - 2026-11-26
 
 ### Added

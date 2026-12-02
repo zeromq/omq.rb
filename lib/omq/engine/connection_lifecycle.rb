@@ -253,7 +253,15 @@ module OMQ
         @engine.connections.delete(@conn)
         @engine.routing.connection_removed(@conn) if @conn
         @engine.wake_drain
-        @conn&.close rescue nil
+
+        # A graceful close keeps the socket open until the peer has read
+        # what we sent. The pumps stop first, so nothing else reads it.
+        linger = @engine.linger_close_timeout if @conn.respond_to?(:linger_close)
+
+        unless linger
+          @conn&.close rescue nil
+        end
+
         detail = reason ? { error: reason, reason: reason.message } : nil
         @engine.emit_monitor_event(:disconnected, endpoint: @endpoint, detail: detail)
         @done&.resolve(true)
@@ -269,6 +277,8 @@ module OMQ
         # the supervisor task, which is NOT in the barrier — so there
         # is no self-stop risk.
         @barrier.stop
+
+        @conn.linger_close(linger) if linger
       end
 
 

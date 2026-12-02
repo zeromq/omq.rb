@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `#close` with linger keeps a TCP or IPC connection open after draining,
+  reading until the peer closes too, for the rest of the linger (10 s
+  without a limit). Closing right away made bytes the peer still sent, such
+  as a heartbeat PING, reset the connection, and the kernel discarded what
+  it hadn't sent yet. Needs protocol-zmtp with `Connection#linger_close`.
+
 ## [0.30.2] - 2026-12-02
 
 ### Fixed
