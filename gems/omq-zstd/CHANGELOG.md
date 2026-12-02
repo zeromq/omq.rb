@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A `zstd+tcp://` dial that connects to itself is closed and retried as if
+  refused, like a `tcp://` dial. Needs the `omq` release with
+  `OMQ::Transport::TCP.reject_self_connect!`.
+
 ## [0.6.0] - 2026-11-26
 
 ### Changed

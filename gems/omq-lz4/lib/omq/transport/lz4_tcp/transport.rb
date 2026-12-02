@@ -190,6 +190,7 @@ module OMQ
           host       = Lz4Tcp.normalize_connect_host(host)
           sock       = ::Socket.tcp(host, port, connect_timeout: Lz4Tcp.connect_timeout(@engine.options))
 
+          TCP.reject_self_connect!(sock)
           TCP.apply_buffer_sizes(sock, @engine.options)
 
           @engine.handle_connected(IO::Stream::Buffered.wrap(sock), endpoint: @endpoint)
