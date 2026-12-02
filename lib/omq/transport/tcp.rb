@@ -147,6 +147,31 @@ module OMQ
             sock.setsockopt(::Socket::SOL_SOCKET, ::Socket::SO_RCVBUF, options.rcvbuf)
           end
         end
+
+
+        # A dial to a free local port can get that same port as its source
+        # and connect to itself (TCP simultaneous open). The handshake would
+        # then run against the socket itself. Nothing listens on that port,
+        # so this closes +sock+ and raises as refused, and the dialer retries.
+        #
+        # @param sock [Socket] a dialed socket
+        # @return [void]
+        # @raise [Errno::ECONNREFUSED] if +sock+ is connected to itself
+        #
+        def reject_self_connect!(sock)
+          local  = sock.local_address
+          remote = sock.remote_address
+
+          return unless local.ip_unpack == remote.ip_unpack
+
+          begin
+            sock.close
+          rescue SystemCallError
+            # A failed close must not hide the refusal the dialer retries on.
+          end
+
+          raise Errno::ECONNREFUSED, "#{remote.inspect_sockaddr} connected to itself"
+        end
       end
 
 
@@ -179,7 +204,10 @@ module OMQ
           host, port = TCP.parse_endpoint(@endpoint)
           host       = TCP.normalize_connect_host(host)
           sock       = ::Socket.tcp(host, port, connect_timeout: TCP.connect_timeout(@engine.options))
+
+          TCP.reject_self_connect!(sock)
           TCP.apply_buffer_sizes(sock, @engine.options)
+
           @engine.handle_connected(IO::Stream::Buffered.wrap(sock), endpoint: @endpoint)
         end
 

@@ -257,6 +257,7 @@ module OMQ
           host       = ZstdTcp.normalize_connect_host(host)
           sock       = ::Socket.tcp host, port, connect_timeout: ZstdTcp.connect_timeout(@engine.options)
 
+          TCP.reject_self_connect! sock
           TCP.apply_buffer_sizes sock, @engine.options
 
           @engine.handle_connected IO::Stream::Buffered.wrap(sock), endpoint: @endpoint

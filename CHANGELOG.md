@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A `tcp://` dial to a free local port can get that same port as its source
+  and connect to itself (zeromq/libzmq#4958). The dialer now closes that
+  socket and retries as if refused. Before, PAIR, DEALER, ROUTER, CHANNEL
+  and PEER sockets completed the handshake with themselves and stayed
+  connected to themselves.
+
 ## [0.30.1] - 2026-11-27
 
 ### Added

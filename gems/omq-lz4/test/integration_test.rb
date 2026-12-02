@@ -40,6 +40,43 @@ class OMQLZ4IntegrationTest < Minitest::Spec
     end
 
 
+    it "drops a dial that connected to itself and dials again" do
+      skip "TCP self-connect needs Linux" unless RUBY_PLATFORM.include?("linux")
+
+      Sync do
+        server = OMQ::PAIR.new(linger: 0)
+        server.read_timeout = 1
+        uri    = server.bind("lz4+tcp://127.0.0.1:0")
+
+        # The first dial returns a socket connected to itself, as a dial to
+        # a free local port can when it gets that port as its source.
+        itself = ::Socket.new(:INET, :STREAM)
+        itself.bind(Addrinfo.tcp("127.0.0.1", 0))
+        itself.connect(itself.local_address)
+
+        original = ::Socket.method(:tcp)
+        dials    = 0
+
+        ::Socket.define_singleton_method(:tcp) do |*args, **kwargs|
+          dials += 1
+          dials > 1 ? original.call(*args, **kwargs) : itself
+        end
+
+        client = OMQ::PAIR.new(linger: 0)
+        client.reconnect_interval = 0.01
+        client.connect(uri.to_s)
+
+        client << ["hello"]
+        assert_equal ["hello"], server.receive
+        assert_equal 2, dials
+      ensure
+        ::Socket.define_singleton_method(:tcp, original) if original
+        client&.close
+        server&.close
+      end
+    end
+
+
     it "round-trips a multipart message" do
       Sync do
         pull = OMQ::PULL.new

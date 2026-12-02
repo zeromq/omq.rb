@@ -4,6 +4,17 @@ require_relative "../../test_helper"
 
 class OMQTransportTCPTest < Minitest::Spec
   describe "TCP transport" do
+    # A socket bound to a port and connected to that same port opens a TCP
+    # connection to itself.
+    def self_connected_socket
+      sock = ::Socket.new(:INET, :STREAM)
+      sock.bind(Addrinfo.tcp("127.0.0.1", 0))
+      sock.connect(sock.local_address)
+
+      sock
+    end
+
+
     it "advertises Protocol::ZMTP::Connection as its connection_class" do
       assert_equal Protocol::ZMTP::Connection, OMQ::Transport::TCP.connection_class
     end
@@ -124,6 +135,67 @@ class OMQTransportTCPTest < Minitest::Spec
         first&.close
         pull&.close
       end
+    end
+
+
+    it "drops a dial that connected to itself and dials again" do
+      skip "TCP self-connect needs Linux" unless RUBY_PLATFORM.include?("linux")
+
+      Async do
+        server = OMQ::PAIR.new(linger: 0)
+        port   = server.bind("tcp://127.0.0.1:0").port
+
+        # The first dial returns a socket connected to itself, as a dial to
+        # a free local port can when it gets that port as its source.
+        itself   = self_connected_socket
+        original = ::Socket.method(:tcp)
+        dials    = 0
+
+        ::Socket.define_singleton_method(:tcp) do |*args, **kwargs|
+          dials += 1
+          dials > 1 ? original.call(*args, **kwargs) : itself
+        end
+
+        client = OMQ::PAIR.new(linger: 0)
+        client.reconnect_interval = RECONNECT_INTERVAL
+        client.connect("tcp://127.0.0.1:#{port}")
+
+        client << "hello"
+        assert_equal ["hello"], server.receive
+        assert_equal 2, dials
+      ensure
+        ::Socket.define_singleton_method(:tcp, original) if original
+        client&.close
+        server&.close
+      end
+    end
+
+
+    it "refuses a socket connected to itself when closing it fails" do
+      skip "TCP self-connect needs Linux" unless RUBY_PLATFORM.include?("linux")
+
+      sock  = self_connected_socket
+      close = sock.method(:close)
+
+      sock.define_singleton_method(:close) do
+        close.call
+        raise Errno::EIO
+      end
+
+      assert_raises(Errno::ECONNREFUSED) { OMQ::Transport::TCP.reject_self_connect!(sock) }
+      assert sock.closed?
+    end
+
+
+    it "keeps a dialed socket connected to a listener" do
+      server = ::Socket.tcp_server_sockets("127.0.0.1", 0).first
+      sock   = ::Socket.tcp("127.0.0.1", server.local_address.ip_port)
+
+      assert_nil OMQ::Transport::TCP.reject_self_connect!(sock)
+      refute sock.closed?
+    ensure
+      sock&.close
+      server&.close
     end
 
 

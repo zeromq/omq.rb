@@ -223,3 +223,7 @@ contract behind the same `Socket` API.
   wakes. OMQ's `#receive` blocks on a queue of fully decoded messages.
 - **REQ after peer loss.** REQ accepts a new request once the peer holding
   the unanswered one disconnects. libzmq needs `ZMQ_REQ_RELAXED` for that.
+- **TCP self-connect.** A dial to a free local port can get that port as its
+  source and connect to itself. OMQ closes it and retries as if refused.
+  libzmq handshakes with itself: PAIR stays connected to itself, and PUB
+  stops reconnecting (zeromq/libzmq#4958).
