@@ -2,11 +2,17 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-02
+
+### Changed
+
+- Require `omq ~> 0.30, >= 0.30.2`, for
+  `OMQ::Transport::TCP.reject_self_connect!`.
+
 ### Fixed
 
 - A `lz4+tcp://` dial that connects to itself is closed and retried as if
-  refused, like a `tcp://` dial. Needs the `omq` release with
-  `OMQ::Transport::TCP.reject_self_connect!`.
+  refused, like a `tcp://` dial.
 
 ## [0.5.0] - 2026-11-26
 
