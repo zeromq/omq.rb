@@ -24,6 +24,11 @@ module OMQ
     include PumpTasks
 
 
+    # Seconds a connection closing without a linger limit waits for its
+    # peer to read what we sent, as in omq.rs.
+    PEER_CLOSE_TIMEOUT = 10
+
+
     # Scheme → transport module registry.
     # Plugins add entries via +Engine.transports["scheme"] = MyTransport+.
     #
@@ -82,6 +87,12 @@ module OMQ
     attr_reader :lifecycle
 
 
+    # @return [Numeric, nil] seconds a gracefully closing connection waits
+    #   for its peer's EOF, set once {#close} has drained the send queues
+    #
+    attr_reader :linger_close_timeout
+
+
     # @!attribute [w] monitor_queue
     #   @param value [MonitorQueue, nil] queue for monitor events
     #
@@ -118,6 +129,8 @@ module OMQ
       @verbose_monitor = false
       @drain_signal    = nil # set while #close waits for send queues
       @batches_sending = 0   # batches pumps took off a queue and haven't flushed
+
+      @linger_close_timeout = nil
     end
 
 
@@ -503,7 +516,11 @@ module OMQ
       stop_listeners unless @connections.empty?
 
       if @options.linger.nil? || @options.linger > 0
+        started = Async::Clock.now
+
         drain_send_queues(@options.linger)
+
+        @linger_close_timeout = remaining_linger(started)
       end
 
       @lifecycle.finish_closing!
@@ -757,6 +774,21 @@ module OMQ
       close_routing_queues
       emit_monitor_event(:closed)
       close_monitor_queue
+    end
+
+
+    # The rest of the linger after the send queues drained, or
+    # PEER_CLOSE_TIMEOUT without a limit.
+    #
+    # @param started [Float] when {#close} started draining
+    # @return [Numeric]
+    #
+    def remaining_linger(started)
+      linger = @options.linger
+
+      return PEER_CLOSE_TIMEOUT unless linger&.finite?
+
+      [linger - (Async::Clock.now - started), 0].max
     end
 
 
