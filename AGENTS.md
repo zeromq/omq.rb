@@ -54,9 +54,12 @@ takes seconds, a hang is a bug.
 
 ## Code style
 
-- Align `=` in consecutive assignments. Long lines are fine.
+- Align `=` in consecutive assignments. Code lines up to about 120 columns
+  are fine. Vertical room matters more than width.
 - Full `def ... end`, no endless methods. Two blank lines between methods.
-  Blank lines between logical groups inside a method. One statement per line.
+  One statement per line.
+- Inside a method, a blank line separates each section, as in omq.rs: setup,
+  guard clauses, the work, the result. Tests too: setup, action, assertions.
 - Constants first, then `attr_*`, then methods. Blank line before the
   closing `end` of a class.
 - Multi-line blocks use `do ... end`. On hot paths prefer an explicit block
