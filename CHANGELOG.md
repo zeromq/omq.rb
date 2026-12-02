@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-12-02
+
 ### Fixed
 
 - A `tcp://` dial to a free local port can get that same port as its source
