@@ -20,6 +20,23 @@ class OMQZstdCodecSecurityTest < Minitest::Spec
       Zrip::Dictionary.new(bytes: trainer.train).bytes
     end
 
+    # Runs and noise, so frames use repeat offsets and entropy tables.
+    def mixed_payload(seed)
+      state   = (seed * 2_654_435_761 + 1) & 0xFFFF_FFFF
+      payload = "".b
+
+      40.times do
+        state ^= (state << 13) & 0xFFFF_FFFF
+        state ^= state >> 17
+        state ^= (state << 5) & 0xFFFF_FFFF
+        payload << ((97 + state % 5).chr * (state % 7 + 1))
+        payload << [state].pack("V").byteslice(0, (state >> 8) % 4)
+      end
+
+      payload
+    end
+
+
     def connection(codec)
       OMQ::Transport::ZstdTcp::ZstdConnection.new(FakeConn.new, codec)
     end
@@ -64,6 +81,52 @@ class OMQZstdCodecSecurityTest < Minitest::Spec
         conn.send(:decode_parts, [frame])
       end
       assert_match(/exceeds limit 1073741823/, error.message)
+    end
+
+
+    it "limits a frame to just under 1 GiB when max_message_size allows more" do
+      conn  = connection(codec(max_message_size: 2 << 30))
+      frame = OMQ::Transport::ZstdTcp::Codec::ZSTD_MAGIC + [0xE0].pack("C") + [1 << 30].pack("Q<") + "\x01\x00\x00".b
+
+      error = assert_raises(OMQ::Transport::ZstdTcp::ProtocolError) do
+        conn.send(:decode_parts, [frame])
+      end
+
+      assert_match(/1073741823/, error.message)
+    end
+
+
+    it "decodes a frame with Dictionary_ID 0 without the installed dictionary" do
+      conn    = connection(codec)
+      samples = 400.times.map { |i| "user_#{i}|key=#{i}|val=#{i * 7}" }
+      assert_nil conn.send(:decode_parts, [train_dict(samples, capacity: 2048)])
+      plain_codec = Zrip::FrameCodec.new(level: 1)
+
+      20.times do |seed|
+        payload = mixed_payload(seed)
+        frame   = plain_codec.compress(payload).b
+        assert_equal 0, frame.getbyte(4) & 0x03
+
+        # Add a 1-byte Dictionary_ID field holding 0, which means no dictionary.
+        single = (frame.getbyte(4) & 0x20) != 0
+        at     = single ? 5 : 6
+        frame  = frame.byteslice(0, 4) + [frame.getbyte(4) | 0x01].pack("C") +
+                 frame.byteslice(5, at - 5) + "\x00".b + frame.byteslice(at..)
+
+        assert_equal [payload], conn.send(:decode_parts, [frame])
+      end
+    end
+
+
+    it "gives a trained dictionary a 2-byte Dictionary_ID" do
+      c = codec(auto_dict: true)
+      1200.times do |i|
+        c.compress_parts([%Q({"event":"login","user":"user_#{i}","region":"us-east-1"})])
+        break if c.send_dict_bytes
+      end
+
+      id = c.send_dict_bytes.byteslice(4, 4).unpack1("V")
+      assert_includes 32_768..65_535, id
     end
 
 

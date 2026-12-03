@@ -152,6 +152,10 @@ module OMQ
           fcs = @codec.parse_frame_content_size(wire)
           raise ProtocolError, "Zstd frame missing Frame_Content_Size" if fcs.nil?
 
+          if fcs > Codec::MAX_COMPRESSED_PART
+            raise ProtocolError, "declared FCS #{fcs} exceeds limit #{Codec::MAX_COMPRESSED_PART}"
+          end
+
           if budget && fcs > budget
             raise ProtocolError, "declared FCS #{fcs} exceeds limit #{budget}"
           end
@@ -171,10 +175,15 @@ module OMQ
         end
 
 
+        # A frame uses the dictionary only if it names one. An absent
+        # Dictionary_ID field, or one holding 0, means no dictionary. Runs
+        # after #validate_frame!, so the header is complete.
         def frame_has_dict_id?(wire)
-          return false if wire.bytesize < 5
+          descriptor = wire.getbyte(4)
+          offset     = (descriptor & 0x20).zero? ? 6 : 5
+          id_bytes   = wire.byteslice(offset, [0, 1, 2, 4][descriptor & 0x03])
 
-          (wire.getbyte(4) & 0x03) != 0
+          id_bytes.each_byte.any? { |byte| byte != 0 }
         end
 
 

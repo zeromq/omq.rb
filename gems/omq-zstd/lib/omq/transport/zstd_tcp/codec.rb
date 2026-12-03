@@ -20,10 +20,12 @@ module OMQ
         ZDICT_MAGIC  = "\x37\xA4\x30\xEC".b.freeze
         ARENA_MAGIC  = "ZSTA".b.freeze
 
-        USER_DICT_ID_RANGE = (32_768..(2**31 - 1)).freeze
+        # Trained dictionary IDs avoid the ranges RFC 8878 reserves and fit
+        # the 2-byte Dictionary_ID field.
+        USER_DICT_ID_RANGE = (32_768..65_535).freeze
 
-        # omq.rs decoders refuse a frame of 1 GiB or more, so a larger part
-        # goes as plaintext (omq-proto 0.40). The decode budget without a
+        # MAX_FRAME_CONTENT of the Zstd RFC: no frame decodes to more, so a
+        # larger part goes as plaintext. The decode budget without a
         # `max_message_size` is the same.
         MAX_COMPRESSED_PART = (1 << 30) - 1
 
