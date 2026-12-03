@@ -226,24 +226,23 @@ module OMQ
       end
 
 
-      # Waits for a dispatched job. Async exceptions (+Interrupt+,
-      # +Thread#raise+, +Thread#kill+) are only accepted while blocked,
-      # so a result that arrived is either returned or handed back.
+      # Waits for a dispatched job. If the caller stops waiting
+      # (+Interrupt+, +Thread#raise+, +Thread#kill+), the IO thread is
+      # told to cancel the job or hand back its result. Only that rare
+      # path masks interrupts: +Thread.handle_interrupt+ on every call
+      # costs extra GVL handoffs.
       #
       # @param job [Job]
       # @return [Object] the job's value
       #
       def wait_for(job)
-        Thread.handle_interrupt(Object => :never) do
-          returned = false
-
-          begin
-            value    = Thread.handle_interrupt(Object => :immediate) { job.promise.wait }
-            returned = true
-            value
-          ensure
-            enqueue(Abandon.new(job)) unless returned || job.promise.failed?
-          end
+        returned = false
+        value    = job.promise.wait
+        returned = true
+        value
+      ensure
+        unless returned || job.promise.failed?
+          Thread.handle_interrupt(Object => :never) { enqueue(Abandon.new(job)) }
         end
       end
 
@@ -261,14 +260,14 @@ module OMQ
         queue = @work_queue
 
         Async do |task|
-          jobs = Async::Barrier.new(parent: task)
+          running = Set.new
           ready.push(task)
 
           begin
             while (item = queue.dequeue)
               case item
               when Job
-                start_job(item, jobs)
+                start_job(item, task, running)
               when Abandon
                 abandon_job(item.job)
               end
@@ -281,21 +280,23 @@ module OMQ
               settle_stopped(item) if item.is_a?(Job)
             end
 
-            jobs.stop
+            running.to_a.each { |job| job.task.stop }
           end
         end
       end
 
 
-      # Runs a job's block in its own task under +jobs+.
+      # Runs a job's block in its own task. The job is in +running+
+      # until its task finishes.
       #
       # @param job [Job]
-      # @param jobs [Async::Barrier]
+      # @param parent [Async::Task]
+      # @param running [Set<Job>]
       #
-      def start_job(job, jobs)
-        jobs.async do |t|
-          job.task = t
+      def start_job(job, parent, running)
+        running << job
 
+        job.task = parent.async do |t|
           value = if job.timeout
             t.with_timeout(job.timeout, IO::TimeoutError) { job.block.call }
           else
@@ -307,6 +308,8 @@ module OMQ
           settle_stopped(job)
         rescue Exception => error
           job.promise.reject(error)
+        ensure
+          running.delete(job)
         end
       end
 

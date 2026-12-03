@@ -81,6 +81,31 @@ class OMQReactorAbandonTest < Minitest::Spec
       push&.close
       pull&.close
     end
+
+
+    it "doesn't retain finished calls" do
+      pull = OMQ::PULL.new
+      port = pull.bind("tcp://127.0.0.1:0").port
+      push = OMQ::PUSH.connect("tcp://127.0.0.1:#{port}")
+      pull.read_timeout = 1
+
+      push << "warmup"
+      pull.receive
+      GC.start
+      before = ObjectSpace.each_object(Async::Task).count
+
+      1_000.times do
+        push << "x"
+        pull.receive
+      end
+
+      GC.start
+      after = ObjectSpace.each_object(Async::Task).count
+      assert_operator after - before, :<, 100
+    ensure
+      push&.close
+      pull&.close
+    end
   end
 
 
