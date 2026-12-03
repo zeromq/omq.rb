@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.11.1] - 2026-12-03
+
 ### Added
 
 - `Connection#linger_close(timeout)`: flushes and shuts down the write side,

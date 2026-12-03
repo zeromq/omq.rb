@@ -2,13 +2,16 @@
 
 ## [Unreleased]
 
+## [0.30.3] - 2026-12-03
+
 ### Fixed
 
 - `#close` with linger keeps a TCP or IPC connection open after draining,
   reading until the peer closes too, for the rest of the linger (10 s
   without a limit). Closing right away made bytes the peer still sent, such
   as a heartbeat PING, reset the connection, and the kernel discarded what
-  it hadn't sent yet. Needs protocol-zmtp with `Connection#linger_close`.
+  it hadn't sent yet. Requires protocol-zmtp 0.11.1 for
+  `Connection#linger_close`.
 - A `#receive` outside Async that is interrupted (`Interrupt`,
   `Thread#raise`, `Timeout.timeout`, `Thread#kill`) no longer loses the next
   message. Its work on the IO thread kept running and took that message for
