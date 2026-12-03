@@ -9,8 +9,9 @@ Pick `lz4+tcp://` instead of `tcp://` when you want cheap per-message
 compression with a small per-connection footprint. `omq-lz4` is the
 preferred compressed TCP transport. `omq-zstd` is experimental.
 
-See [RFC.md](RFC.md) for the wire-format specification and
-[CHANGELOG.md](CHANGELOG.md) for release history.
+See the [LZ4 RFC](https://github.com/paddor/omq.rs/blob/main/doc/lz4-rfc.md)
+in omq.rs for the wire-format specification and [CHANGELOG.md](CHANGELOG.md)
+for release history.
 
 Revision 2 `LZ4A` arenas are supported, including raw and compressed modes
 and dictionaries. Each arena is validated completely before delivery and
