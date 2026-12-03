@@ -1,6 +1,6 @@
 # Zstd transport architecture
 
-The wire contract is [ZMTP-Zstd revision 2](RFC.md). Compression starts
+The wire contract is [ZMTP-Zstd](RFC.md) (54/ZSTDTCP). Compression starts
 only after the normal ZMTP handshake. Commands remain uncompressed.
 
 ## Send path

@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Trained dictionaries get a Dictionary_ID from 32768 to 65535, so frames
+  that use one name it in 2 bytes instead of 4.
+- `RFC.md` carries the 54/ZSTDTCP text proposed in zeromq/rfc#201.
+
+### Fixed
+
+- A frame whose Dictionary_ID field holds 0 decodes without the installed
+  dictionary. It decoded with it, which gave a checksum error or wrong
+  output.
+- A frame that declares more than 2^30 - 1 bytes is refused before decoding
+  even when `max_message_size` allows more, as the Zstd RFC requires.
+
 ## [0.6.1] - 2026-12-02
 
 ### Changed

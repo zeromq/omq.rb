@@ -20,7 +20,7 @@ post-handshake message parts are compressed.
 See [RFC.md](RFC.md) for the wire-format specification and
 [DESIGN.md](DESIGN.md) for the implementation rationale.
 
-Revision 2 `ZSTA` arenas are supported, including raw and compressed modes
+`ZSTA` arenas are supported, including raw and compressed modes
 and dictionaries. Each arena is validated completely before delivery and
 is limited to 64 KiB, 256 messages, and 4096 parts. `max_message_size`
 applies separately to each decoded message, charging payload bytes plus
@@ -30,7 +30,7 @@ individual messages inside an arena.
 The sender batches already queued small messages, targeting 32 KiB per arena.
 It never waits to fill a batch. Subscription filtering and queue admission
 happen before batching. Isolated or larger messages use per-part encoding.
-Both peers must support revision 2; no revision negotiation is performed.
+Both peers must support arenas; nothing is negotiated.
 Encrypted mechanisms such as CURVE cannot be combined with this transport.
 
 ## Install
@@ -125,6 +125,11 @@ skipping samples larger than 2048 bytes. It trains a 2 KiB dictionary, ships
 it inline, and switches to dictionary mode. Until then, payloads are compressed
 without a dictionary or sent plaintext when below the threshold. Automatic
 dictionary training is off by default.
+
+The socket trains one dictionary from what it sends to all peers and ships it
+to each of them. A dictionary holds byte strings copied from its samples, so a
+peer can receive pieces of messages that only other peers were sent. Leave
+training off when peers must not see each other's traffic.
 
 ### Compression thresholds
 
