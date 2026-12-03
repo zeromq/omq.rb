@@ -16,7 +16,7 @@ module OMQ
     # @raise [IO::TimeoutError] if timeout exceeded
     #
     def dequeue(timeout: @options.read_timeout)
-      Reactor.run(timeout:) { @engine.dequeue_recv }
+      Reactor.run(timeout:, requeue_to: @engine) { @engine.dequeue_recv }
     end
 
 

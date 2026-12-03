@@ -15,7 +15,7 @@ module OMQ
     #
     def receive
       if @engine.on_io_thread?
-        Reactor.run(timeout: @options.read_timeout) { @engine.dequeue_recv }
+        Reactor.run(timeout: @options.read_timeout, requeue_to: @engine) { @engine.dequeue_recv }
       elsif (timeout = @options.read_timeout)
         if Reactor.native_fiber_scheduler?
           Async::Task.current.with_timeout(timeout, IO::TimeoutError) { @engine.dequeue_recv }

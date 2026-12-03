@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Engine#requeue_recv`, so omq's reactor can return a message to the next
+  `#receive` when a receiver outside Async was interrupted after taking it.
+
 ## [0.3.3] - 2026-11-27
 
 ### Fixed
