@@ -17,8 +17,9 @@ Compression is intrinsic to the transport: no negotiation, no socket option,
 no payload changes. The ZMTP handshake runs over plain TCP. Only
 post-handshake message parts are compressed.
 
-See [RFC.md](RFC.md) for the wire-format specification and
-[DESIGN.md](DESIGN.md) for the implementation rationale.
+See the [Zstd RFC](https://github.com/paddor/omq.rs/blob/main/doc/zstd-rfc.md)
+in omq.rs for the wire-format specification and [DESIGN.md](DESIGN.md) for
+the implementation rationale.
 
 `ZSTA` arenas are supported, including raw and compressed modes
 and dictionaries. Each arena is validated completely before delivery and

@@ -1,7 +1,9 @@
 # Zstd transport architecture
 
-The wire contract is [ZMTP-Zstd](RFC.md) (54/ZSTDTCP). Compression starts
-only after the normal ZMTP handshake. Commands remain uncompressed.
+The wire contract is
+[ZMTP-Zstd](https://github.com/paddor/omq.rs/blob/main/doc/zstd-rfc.md)
+(54/ZSTDTCP), kept in omq.rs. Compression starts only after the normal ZMTP
+handshake. Commands remain uncompressed.
 
 ## Send path
 
