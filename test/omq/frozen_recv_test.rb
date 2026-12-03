@@ -144,23 +144,96 @@ class OMQFrozenRecvTest < Minitest::Spec
     end
 
 
-    it "re-tags unfrozen non-BINARY parts in place via #send" do
+    it "leaves the caller's strings and Array untouched" do
       Async do
         pull = OMQ::PULL.new
-        uri  = pull.bind("ruby://unfrozen-nonbin-#{SecureRandom.hex(4)}").to_s
+        uri  = pull.bind("ruby://untouched-#{SecureRandom.hex(4)}").to_s
         push = OMQ::PUSH.new
         push.connect(uri)
 
-        utf8 = String.new("héllo", encoding: Encoding::UTF_8)
-        refute utf8.frozen?
-        refute_equal Encoding::BINARY, utf8.encoding
+        utf8  = String.new("héllo", encoding: Encoding::UTF_8)
+        parts = [utf8, String.new("b")]
 
-        push.send(utf8)
+        push.send(parts)
         msg = pull.receive
 
         assert_frozen_message(msg)
-        assert utf8.frozen?, "expected caller's string to be frozen after send"
-        assert_equal Encoding::BINARY, utf8.encoding, "expected caller's string to be BINARY-tagged after send"
+        assert_equal ["héllo".b, "b"], msg
+        refute utf8.frozen?, "caller's string must not be frozen"
+        assert_equal Encoding::UTF_8, utf8.encoding, "caller's string must keep its encoding"
+        refute parts.frozen?, "caller's Array must not be frozen"
+      ensure
+        push&.close
+        pull&.close
+      end
+    end
+
+
+    [
+      ["inproc", -> { "ruby://snapshot-#{SecureRandom.hex(4)}" }],
+      ["tcp",    -> { "tcp://127.0.0.1:0" }],
+    ].each do |transport, ep_builder|
+      it "queues a copy of mutable parts over #{transport}" do
+        Async do
+          pull = OMQ::PULL.new
+          uri  = pull.bind(ep_builder.call).to_s
+          push = OMQ::PUSH.new
+          push.reconnect_interval = RECONNECT_INTERVAL
+          push.connect(uri)
+          wait_connected(push, pull) unless transport == "inproc"
+
+          body  = String.new("before")
+          large = "x" * 100_000
+          push.send([body, large])
+          body.replace("after")
+          large[0] = "y"
+
+          msg = pull.receive
+          assert_equal "before", msg[0]
+          assert_equal "x" * 100_000, msg[1]
+        ensure
+          push&.close
+          pull&.close
+        end
+      end
+    end
+
+
+    it "sends chilled strings without deprecation warnings" do
+      Async do
+        pull = OMQ::PULL.new
+        uri  = pull.bind("ruby://chilled-#{SecureRandom.hex(4)}").to_s
+        push = OMQ::PUSH.new
+        push.connect(uri)
+
+        # Chilled since Ruby 3.4; mutating it warns under -W:deprecated.
+        chilled    = :chilled.to_s
+        deprecated = Warning[:deprecated]
+        Warning[:deprecated] = true
+
+        _, err = capture_io { push.send(chilled) }
+        assert_empty err
+        assert_equal ["chilled"], pull.receive
+      ensure
+        Warning[:deprecated] = deprecated unless deprecated.nil?
+        push&.close
+        pull&.close
+      end
+    end
+
+
+    it "forwards a received message without copying it" do
+      Async do
+        pull = OMQ::PULL.new
+        uri  = pull.bind("ruby://forward-#{SecureRandom.hex(4)}").to_s
+        push = OMQ::PUSH.new
+        push.connect(uri)
+
+        received = ["a", "b"].map { |part| part.b.freeze }.freeze
+        push.send(received)
+        msg = pull.receive
+
+        assert_same received, msg
       ensure
         push&.close
         pull&.close

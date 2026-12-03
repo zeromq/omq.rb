@@ -102,11 +102,11 @@ module OMQ
         def send_message(parts)
           raise IOError, "closed" if @closed
 
-          # Writable#send guarantees frozen parts, but a frozen non-BINARY
-          # part (e.g. a `# frozen_string_literal: true` literal) can't be
-          # re-tagged in place. Inproc receivers see the parts directly, so
-          # upgrade that one case to fresh BINARY copies to keep the
-          # receive contract uniform with TCP/IPC.
+          # Writable#send already hands over frozen BINARY parts, but a
+          # plugin calling Engine#enqueue_send directly may not. Inproc
+          # receivers see the parts directly, so upgrade non-BINARY parts
+          # to fresh BINARY copies to keep the receive contract uniform
+          # with TCP/IPC.
           #
           # Non-String parts pass through untouched — plugins like
           # omq-ractor's ShareableConnection carry arbitrary Ruby objects

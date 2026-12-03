@@ -14,17 +14,13 @@ module OMQ
     # Parts must be String-like (respond to `#to_str`). Use an empty
     # string to send an empty frame — `nil` raises `NoMethodError` so
     # accidental nils surface instead of silently producing a zero-byte
-    # frame. Invariants after `#send` returns:
+    # frame.
     #
-    # * every part is a frozen String
-    # * unfrozen String parts are re-tagged to `Encoding::BINARY` in
-    #   place (a flag flip, no copy)
-    # * the parts array (if the caller passed one) is frozen
-    #
-    # The receiver always gets frozen `BINARY`-tagged parts — on TCP/IPC
-    # via byteslice on the wire, on inproc via {Pipe#send_message} which
-    # duplicates the one pathological case (frozen non-BINARY parts) so
-    # the receiver sees BINARY like every other transport.
+    # The caller's strings and Array are left untouched. Parts that aren't
+    # frozen `BINARY` Strings are queued as frozen `String#b` copies,
+    # which share the bytes copy-on-write, so changing a part after
+    # `#send` doesn't change the queued message. The receiver always gets
+    # frozen `BINARY` parts.
     #
     # @param message [String, #to_str, Array<String, #to_str>]
     # @return [self]
@@ -32,16 +28,7 @@ module OMQ
     # @raise [NoMethodError] if a part is not String-like
     #
     def send(message)
-      parts = message.is_a?(Array) ? message : [message]
-      raise ArgumentError, "message has no parts" if parts.empty?
-
-      parts = parts.map { |p| p.to_str } if parts.any? { |p| !p.is_a?(String) }
-
-      parts.each do |part|
-        part.force_encoding(Encoding::BINARY) unless part.frozen? || part.encoding == Encoding::BINARY
-        part.freeze
-      end
-      parts.freeze
+      parts = frozen_parts(message)
 
       if @engine.on_io_thread?
         Reactor.run(timeout: @options.write_timeout) { @engine.enqueue_send(parts) }
@@ -76,6 +63,44 @@ module OMQ
     #
     def wait_writable(timeout = @options.write_timeout)
       true
+    end
+
+
+    private
+
+
+    # Returns +message+ as a frozen Array of frozen BINARY Strings. Parts
+    # that already are one are used as they are, and so is a frozen Array
+    # of them (e.g. one from +#receive+). +String#b+ doesn't memcpy large
+    # parts: the copy shares the bytes until the caller changes them.
+    #
+    # @param message [String, #to_str, Array<String, #to_str>]
+    # @return [Array<String>]
+    # @raise [ArgumentError] if +message+ is an empty Array
+    # @raise [NoMethodError] if a part is not String-like
+    #
+    def frozen_parts(message)
+      if message.is_a?(Array)
+        raise ArgumentError, "message has no parts" if message.empty?
+        return message if message.frozen? && message.all? { |part| frozen_binary?(part) }
+
+        message.map { |part| frozen_binary(part) }.freeze
+      else
+        [frozen_binary(message)].freeze
+      end
+    end
+
+
+    def frozen_binary?(part)
+      part.is_a?(String) && part.frozen? && part.encoding == Encoding::BINARY
+    end
+
+
+    def frozen_binary(part)
+      part = part.to_str unless part.is_a?(String)
+      return part if part.frozen? && part.encoding == Encoding::BINARY
+
+      part.b.freeze
     end
 
   end
