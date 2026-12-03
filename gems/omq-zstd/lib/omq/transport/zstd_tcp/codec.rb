@@ -25,7 +25,7 @@ module OMQ
         USER_DICT_ID_RANGE = (32_768..65_535).freeze
 
         # MAX_FRAME_CONTENT of the Zstd RFC: no frame decodes to more, so a
-        # larger part goes as plaintext. The decode budget without a
+        # larger part goes as several frames. The decode budget without a
         # `max_message_size` is the same.
         MAX_COMPRESSED_PART = (1 << 30) - 1
 
@@ -154,15 +154,25 @@ module OMQ
         end
 
 
-        # Zrip accepts unused trailing bytes. Walk the frame's block headers
-        # so each transport part contains exactly one complete Zstd frame.
+        # Zrip decodes one frame and ignores what follows. Walk the frame's
+        # block headers so each frame is checked to be complete.
         def validate_frame!(wire)
-          raise ProtocolError, "truncated Zstd frame" if wire.bytesize < 5
+          return if frame_size!(wire, 0) == wire.bytesize
 
-          descriptor = wire.getbyte(4)
+          raise ProtocolError, "Zstd frame has trailing or missing bytes"
+        end
+
+
+        # Length of the complete Zstd frame at +start+, from its block
+        # headers. Raises if the bytes there are not one.
+        def frame_size!(wire, start)
+          raise ProtocolError, "truncated Zstd frame" if wire.bytesize < start + 5
+          raise ProtocolError, "not a Zstd frame" unless wire.byteslice(start, 4) == ZSTD_MAGIC
+
+          descriptor = wire.getbyte(start + 4)
           single     = (descriptor & 0x20) != 0
           fcs_bytes  = [single ? 1 : 0, 2, 4, 8][descriptor >> 6]
-          offset     = 5 + (single ? 0 : 1) + [0, 1, 2, 4][descriptor & 3] + fcs_bytes
+          offset     = start + 5 + (single ? 0 : 1) + [0, 1, 2, 4][descriptor & 3] + fcs_bytes
 
           loop do
             raise ProtocolError, "truncated Zstd block header" if offset + 3 > wire.bytesize
@@ -177,7 +187,9 @@ module OMQ
           end
 
           offset += 4 unless (descriptor & 4).zero?
-          raise ProtocolError, "Zstd frame has trailing or missing bytes" unless offset == wire.bytesize
+          raise ProtocolError, "truncated Zstd checksum" if offset > wire.bytesize
+
+          offset - start
         end
 
 
@@ -239,13 +251,30 @@ module OMQ
           bytes = part.is_a?(String) && part.encoding == Encoding::BINARY ? part : part.to_s.b
           threshold = @send_dict_bytes ? MIN_COMPRESS_WITH_DICT : MIN_COMPRESS_NO_DICT
           return plain(bytes) if bytes.bytesize < threshold
-          return plain(bytes) if bytes.bytesize > max_compressed_part
 
-          compressed = frame_codec.compress(bytes)
+          compressed = compress_frames(bytes, frame_codec)
 
           return plain(bytes) if compressed.bytesize >= bytes.bytesize - 4
 
           compressed
+        end
+
+
+        # A frame decodes to at most #max_compressed_part bytes. A larger
+        # part goes as several frames, back to back.
+        def compress_frames(bytes, frame_codec)
+          limit = max_compressed_part
+          return frame_codec.compress(bytes) if bytes.bytesize <= limit
+
+          frames = "".b
+          offset = 0
+
+          while offset < bytes.bytesize
+            frames << frame_codec.compress(bytes.byteslice(offset, limit))
+            offset += limit
+          end
+
+          frames
         end
 
 

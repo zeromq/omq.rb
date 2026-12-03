@@ -136,11 +136,61 @@ class OMQZstdCodecSecurityTest < Minitest::Spec
     end
 
 
-    it "sends a part above the compression limit as plaintext" do
+    it "splits a part above the frame limit into several frames" do
       c = codec
       c.define_singleton_method(:max_compressed_part) { 1_000 }
-      wire = c.compress_parts([("A" * 5_000).b]).first
-      assert_equal OMQ::Transport::ZstdTcp::Codec::NUL_PREAMBLE, wire.byteslice(0, 4)
+      payload = 5_000.times.map { |i| (65 + i % 7).chr }.join.b
+      wire    = c.compress_parts([payload]).first
+      assert_equal OMQ::Transport::ZstdTcp::Codec::ZSTD_MAGIC, wire.byteslice(0, 4)
+
+      sizes  = []
+      offset = 0
+      while offset < wire.bytesize
+        length = c.frame_size!(wire, offset)
+        sizes << c.parse_frame_content_size(wire.byteslice(offset, length))
+        offset += length
+      end
+      assert_equal [1_000, 1_000, 1_000, 1_000, 1_000], sizes
+
+      assert_equal [payload], connection(codec).send(:decode_parts, [wire])
+    end
+
+
+    it "decodes a part of several frames to their concatenation" do
+      first  = ("A" * 4_096).b
+      second = ("the-quick-brown-fox-jumps-over-the-lazy-dog\n" * 30).b
+      part   = SEC_TEST_CODEC.compress(first) + SEC_TEST_CODEC.compress(second)
+
+      assert_equal [first + second], connection(codec).send(:decode_parts, [part])
+    end
+
+
+    it "rejects skippable frames, empty frames and stray bytes in a part" do
+      frame     = SEC_TEST_CODEC.compress("A" * 4_096)
+      empty     = Zrip::FrameCodec.new(level: 1).compress("".b)
+      skippable = [0x184D2A50, 4].pack("VV") + "skip".b
+
+      [skippable, empty, "\x00".b].each do |trailer|
+        assert_raises(OMQ::Transport::ZstdTcp::ProtocolError) do
+          connection(codec).send(:decode_parts, [frame + trailer])
+        end
+      end
+
+      assert_raises(OMQ::Transport::ZstdTcp::ProtocolError) do
+        connection(codec).send(:decode_parts, [empty])
+      end
+    end
+
+
+    it "charges each frame against the budget before decoding it" do
+      frame = SEC_TEST_CODEC.compress("k" * 4_096)
+
+      assert_raises(OMQ::Transport::ZstdTcp::ProtocolError) do
+        connection(codec(max_message_size: 6_000)).send(:decode_parts, [frame + frame])
+      end
+
+      decoded = connection(codec(max_message_size: 8_192)).send(:decode_parts, [frame + frame])
+      assert_equal 8_192, decoded.first.bytesize
     end
 
 

@@ -7,6 +7,12 @@
 - Trained dictionaries get a Dictionary_ID from 32768 to 65535, so frames
   that use one name it in 2 bytes instead of 4.
 - `RFC.md` carries the 54/ZSTDTCP text proposed in zeromq/rfc#201.
+- A part above 2^30 - 1 bytes is compressed as several Zstandard frames,
+  back to back, instead of sent as plaintext. Receivers decode parts of
+  several frames and charge each frame against `max_message_size` before
+  decoding it.
+- Require `zrip ~> 0.3.1`, whose codecs no longer keep an output buffer
+  the size of the largest part they compressed.
 
 ### Fixed
 
@@ -15,6 +21,8 @@
   output.
 - A frame that declares more than 2^30 - 1 bytes is refused before decoding
   even when `max_message_size` allows more, as the Zstd RFC requires.
+- A compressed part with a skippable frame, a frame that declares no
+  content, or stray bytes after its last frame closes the connection.
 
 ## [0.6.1] - 2026-12-02
 

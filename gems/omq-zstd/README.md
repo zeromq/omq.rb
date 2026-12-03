@@ -172,12 +172,14 @@ Every post-handshake ZMTP message part starts with a 4-byte sentinel:
 | Sentinel (hex) | Meaning |
 |---|---|
 | `00 00 00 00` | Uncompressed plaintext |
-| `28 B5 2F FD` | Zstandard-compressed frame |
+| `28 B5 2F FD` | Zstandard-compressed frames |
 | `37 A4 30 EC` | Dictionary shipment |
 
-Compressed parts are standard Zstandard frames with `Frame_Content_Size`
-set in the header. The receiver uses FCS for budget enforcement before
-invoking the decoder. Any other leading 4 bytes close the connection.
+A compressed part is one or more standard Zstandard frames, back to back,
+each with `Frame_Content_Size` set in the header and decoding to at most
+2^30 - 1 bytes. Larger parts take several frames. The receiver charges
+each frame's FCS against the budget before decoding it. Any other leading
+4 bytes close the connection.
 
 Dictionary shipments are single-part ZMTP messages consumed by the
 transport layer. They are not delivered to the application.
@@ -229,7 +231,8 @@ or dialed TCP connection is wrapped in `ZstdConnection`, a
 `SimpleDelegator` over the underlying ZMTP connection that intercepts
 `#send_message` / `#write_message` / `#receive_message`. Message parts
 go out as a 4-byte sentinel + payload: `00 00 00 00` for plaintext,
-`28 B5 2F FD` (Zstandard frame magic) for a compressed part, or
+`28 B5 2F FD` (Zstandard frame magic) for a compressed part of one or
+more frames, or
 `37 A4 30 EC` for a one-shot single-part dictionary shipment. The
 receiver dispatches on the sentinel, decompresses with bounded
 buffers, and hands plaintext parts up to ZMTP unchanged.

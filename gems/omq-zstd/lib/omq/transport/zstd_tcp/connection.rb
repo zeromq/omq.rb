@@ -138,7 +138,7 @@ module OMQ
             enforce_budget!(plaintext.bytesize, budget)
             plaintext
           when Codec::ZSTD_MAGIC
-            decode_zstd_frame(wire, budget)
+            decode_zstd_part(wire, budget)
           when Codec::ZDICT_MAGIC
             install_recv_dict(wire)
             nil
@@ -148,9 +148,29 @@ module OMQ
         end
 
 
+        # A compressed part is one or more frames, back to back. Each frame
+        # is charged against the budget before it is decoded.
+        def decode_zstd_part(wire, budget)
+          decoded = nil
+          offset  = 0
+
+          while offset < wire.bytesize
+            length    = @codec.frame_size!(wire, offset)
+            frame     = length == wire.bytesize ? wire : wire.byteslice(offset, length)
+            plaintext = decode_zstd_frame(frame, budget)
+            budget   -= plaintext.bytesize if budget
+            decoded   = decoded ? decoded << plaintext : plaintext
+            offset   += length
+          end
+
+          decoded
+        end
+
+
         def decode_zstd_frame(wire, budget)
           fcs = @codec.parse_frame_content_size(wire)
           raise ProtocolError, "Zstd frame missing Frame_Content_Size" if fcs.nil?
+          raise ProtocolError, "Zstd frame declares no content" if fcs.zero?
 
           if fcs > Codec::MAX_COMPRESSED_PART
             raise ProtocolError, "declared FCS #{fcs} exceeds limit #{Codec::MAX_COMPRESSED_PART}"
