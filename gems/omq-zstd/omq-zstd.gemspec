@@ -16,8 +16,8 @@ Gem::Specification.new do |s|
 
   s.required_ruby_version = ">= 4.0"
 
-  s.files = Dir["lib/**/*.rb", "README.md", "RFC.md", "DESIGN.md", "LICENSE"]
+  s.files = Dir["lib/**/*.rb", "README.md", "DESIGN.md", "LICENSE"]
 
   s.add_dependency "omq",  "~> 0.30", ">= 0.30.2"
-  s.add_dependency "zrip", "~> 0.3.0"
+  s.add_dependency "zrip", "~> 0.3.1"
 end
