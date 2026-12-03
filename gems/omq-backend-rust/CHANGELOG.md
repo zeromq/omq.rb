@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-03
+
+### Changed
+
+- Require `omq-rs ~> 0.3, >= 0.3.7`. Its `zstd+tcp://` follows the Zstd RFC
+  and sends parts above 2^30 - 1 bytes as several Zstandard frames, which
+  omq-rs 0.3.6 cannot decode. The JRuby gem keeps OMQ.java 0.3.0 and gets
+  neither change.
+
+### Fixed
+
+- `#close` against a Ruby-backed peer on the same thread took the whole
+  linger time, 10 s without one. omq-rs 0.3.7 waits for the close through
+  the fiber scheduler, so the peer can read the rest and close its side.
+
 ## [0.3.3] - 2026-11-27
 
 ### Fixed
