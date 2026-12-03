@@ -125,7 +125,7 @@ class OMQLZ4IntegrationTest < Minitest::Spec
       text  = Array.new(3_000) { words[(rng.rand**2 * words.size).to_i] + rng.rand(50).to_s }.join(" ").b
       conn  = OMQ::Transport::Lz4Tcp::Lz4Connection.new(Object.new, send_dict_bytes: nil, max_message_size: nil)
       sent  = conn.send(:encode_parts, [text]).first.bytesize
-      fast  = OMQ::LZ4::Codec.encode_part(text, block_codec: Lz4rip::BlockCodec.new).bytesize
+      fast  = OMQ::LZ4::Codec.encode_part(text, block_codec: Lz4rip::BlockCodec.new(profile: :fast)).bytesize
       assert_operator sent, :<, fast
     end
 
