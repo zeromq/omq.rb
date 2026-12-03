@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `RFC.md` follows zeromq/rfc#200: arena high-water mark and fairness
+  rules, and rules for applications and encrypting mechanisms, are SHOULD
+  instead of MUST. A failed dictionary training may be retried.
+
 ## [0.5.1] - 2026-12-02
 
 ### Changed
