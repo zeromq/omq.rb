@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-03
+
 ### Changed
 
 - `RFC.md` is gone. The wire-format spec lives in omq.rs

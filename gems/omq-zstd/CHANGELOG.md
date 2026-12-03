@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
 ### Changed
 
 - Trained dictionaries get a Dictionary_ID from 32768 to 65535, so frames
