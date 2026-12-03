@@ -4,6 +4,11 @@
 
 ## [0.3.4] - 2026-12-03
 
+### Added
+
+- `Engine#requeue_recv`, so omq's reactor can return a message to the next
+  `#receive` when a receiver outside Async was interrupted after taking it.
+
 ### Changed
 
 - Require `omq-rs ~> 0.3, >= 0.3.7`. Its `zstd+tcp://` follows the Zstd RFC

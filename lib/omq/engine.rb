@@ -421,12 +421,23 @@ module OMQ
     #
     def dequeue_recv
       raise @fatal_error if @fatal_error
+      return @requeued.shift if @requeued && !@requeued.empty?
       return if @lifecycle.closed?
 
       msg = routing.dequeue_recv
       raise @fatal_error if msg.nil? && @fatal_error
 
       msg
+    end
+
+
+    # Hands back a message whose cross-thread receiver gave up after it
+    # was dequeued (see {Reactor.run}). The next {#dequeue_recv} returns it.
+    #
+    # @param msg [Array<String>]
+    #
+    def requeue_recv(msg)
+      (@requeued ||= []) << msg
     end
 
 
