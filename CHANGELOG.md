@@ -9,6 +9,16 @@
   without a limit). Closing right away made bytes the peer still sent, such
   as a heartbeat PING, reset the connection, and the kernel discarded what
   it hadn't sent yet. Needs protocol-zmtp with `Connection#linger_close`.
+- A `#receive` outside Async that is interrupted (`Interrupt`,
+  `Thread#raise`, `Timeout.timeout`, `Thread#kill`) no longer loses the next
+  message. Its work on the IO thread kept running and took that message for
+  a caller that was gone. It is now stopped before it consumes anything, and
+  a message it already took is returned by the next `#receive`.
+- The process no longer hangs at exit while a thread outside Async is
+  blocked in `#receive` or `#send`. `Reactor.stop!` waited on that work
+  forever with the default infinite linger. On stop, a blocked `#receive`
+  now returns `nil` and a blocked `#send` raises `SocketClosedError`, as on
+  a closed socket.
 
 ## [0.30.2] - 2026-12-02
 

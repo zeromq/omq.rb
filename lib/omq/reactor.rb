@@ -16,6 +16,34 @@ module OMQ
   # thread are dispatched to the IO thread via {.run}.
   #
   module Reactor
+    # A block dispatched from a non-Async thread to the IO thread.
+    #
+    # @!attribute [r] requeue_to
+    #   @return [#requeue_recv, nil] set for receives: takes back a
+    #     message whose caller gave up after it was dequeued
+    #
+    class Job
+      attr_reader   :block, :timeout, :requeue_to, :promise
+      attr_accessor :task
+
+
+      def initialize(block, timeout, requeue_to)
+        @block      = block
+        @timeout    = timeout
+        @requeue_to = requeue_to
+        @promise    = Async::Promise.new
+        @task       = nil
+      end
+
+    end
+
+
+    # Sent by a caller that stopped waiting for its {Job} (e.g. on
+    # +Interrupt+ or +Thread#raise+).
+    #
+    Abandon = Data.define(:job)
+
+
     THREAD_NAME = 'omq-io'
     NATIVE_FIBER_SCHEDULER = RUBY_ENGINE != "jruby" &&
                              Fiber.respond_to?(:scheduler) &&
@@ -72,11 +100,18 @@ module OMQ
       #
       # Inside an Async reactor: runs directly.
       # Outside: dispatches to the shared IO thread and blocks
-      # the calling thread until the result is available.
+      # the calling thread until the result is available. If the
+      # calling thread stops waiting (+Interrupt+, +Thread#raise+,
+      # +Thread#kill+), the dispatched work is cancelled before it
+      # consumes anything; a message it already dequeued goes back to
+      # +requeue_to+.
       #
+      # @param timeout [Numeric, nil] timeout in seconds
+      # @param requeue_to [#requeue_recv, nil] marks the block as a
+      #   receive (see {Job#requeue_to})
       # @return [Object] the block's return value
       #
-      def run(timeout: nil, &block)
+      def run(timeout: nil, requeue_to: nil, &block)
         task = Async::Task.current?
 
         if task
@@ -92,10 +127,10 @@ module OMQ
             yield
           end
         else
-          result = Async::Promise.new
+          job = Job.new(block, timeout, requeue_to)
           root_task # ensure started
-          @work_queue << [block, result, timeout]
-          result.wait
+          enqueue(job)
+          wait_for(job)
         end
       end
 
@@ -161,31 +196,137 @@ module OMQ
       end
 
 
+      # Hands a work item to the IO thread. If the reactor is shutting
+      # down, a {Job} is settled as stopped instead.
+      #
+      # @param item [Job, Abandon]
+      #
+      def enqueue(item)
+        queue = @work_queue
+        raise Async::Queue::ClosedError unless queue
+
+        queue << item
+      rescue Async::Queue::ClosedError
+        settle_stopped(item) if item.is_a?(Job)
+      end
+
+
+      # Settles a job that won't run to completion because the reactor
+      # stops: receives get +nil+ (like a closed socket), anything else
+      # raises {SocketClosedError}.
+      #
+      # @param job [Job]
+      #
+      def settle_stopped(job)
+        if job.requeue_to
+          job.promise.resolve(nil)
+        else
+          job.promise.reject(SocketClosedError.new("OMQ reactor stopped"))
+        end
+      end
+
+
+      # Waits for a dispatched job. Async exceptions (+Interrupt+,
+      # +Thread#raise+, +Thread#kill+) are only accepted while blocked,
+      # so a result that arrived is either returned or handed back.
+      #
+      # @param job [Job]
+      # @return [Object] the job's value
+      #
+      def wait_for(job)
+        Thread.handle_interrupt(Object => :never) do
+          returned = false
+
+          begin
+            value    = Thread.handle_interrupt(Object => :immediate) { job.promise.wait }
+            returned = true
+            value
+          ensure
+            enqueue(Abandon.new(job)) unless returned || job.promise.failed?
+          end
+        end
+      end
+
+
       # Runs the shared Async reactor.
       #
       # Processes work items dispatched via {.run} while engine
       # tasks (accept loops, pumps, etc.) run as transient children.
+      # On shutdown, stops jobs still blocked so their threads wake up
+      # and the reactor can exit.
       #
       # @param ready [Thread::Queue] receives the root task once started
       #
       def run_reactor(ready)
+        queue = @work_queue
+
         Async do |task|
+          jobs = Async::Barrier.new(parent: task)
           ready.push(task)
 
-          loop do
-            item = @work_queue.dequeue or break
-            block, result, timeout = item
-
-            task.async do |t|
-              if timeout
-                result.fulfill do
-                  t.with_timeout(timeout, IO::TimeoutError) { block.call }
-                end
-              else
-                result.fulfill { block.call }
+          begin
+            while (item = queue.dequeue)
+              case item
+              when Job
+                start_job(item, jobs)
+              when Abandon
+                abandon_job(item.job)
               end
             end
+          ensure
+            queue.close
+
+            # Jobs enqueued after the stop signal never start.
+            while (item = queue.dequeue)
+              settle_stopped(item) if item.is_a?(Job)
+            end
+
+            jobs.stop
           end
+        end
+      end
+
+
+      # Runs a job's block in its own task under +jobs+.
+      #
+      # @param job [Job]
+      # @param jobs [Async::Barrier]
+      #
+      def start_job(job, jobs)
+        jobs.async do |t|
+          job.task = t
+
+          value = if job.timeout
+            t.with_timeout(job.timeout, IO::TimeoutError) { job.block.call }
+          else
+            job.block.call
+          end
+
+          job.promise.resolve(value)
+        rescue Async::Stop
+          settle_stopped(job)
+        rescue Exception => error
+          job.promise.reject(error)
+        end
+      end
+
+
+      # Handles a job whose caller stopped waiting. A job still
+      # blocked is stopped before it consumes anything. A receive that
+      # already completed hands its message back, so the next receive
+      # returns it.
+      #
+      # @param job [Job]
+      #
+      def abandon_job(job)
+        if job.promise.resolved?
+          value = job.promise.value
+
+          if job.promise.completed? && value && job.requeue_to.respond_to?(:requeue_recv)
+            job.requeue_to.requeue_recv(value)
+          end
+        else
+          job.task&.stop
         end
       end
 

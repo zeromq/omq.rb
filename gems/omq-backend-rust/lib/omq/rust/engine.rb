@@ -89,6 +89,8 @@ module OMQ
 
 
       def dequeue_recv
+        return @requeued.shift if @requeued && !@requeued.empty?
+
         ensure_materialized
 
         msg = try_recv
@@ -103,6 +105,14 @@ module OMQ
 
           return take_recv_sentinel if @recv_sentinels.positive?
         end
+      end
+
+
+      # Hands back a message whose cross-thread receiver gave up after it
+      # was dequeued (see {OMQ::Reactor.run}).
+      #
+      def requeue_recv(msg)
+        (@requeued ||= []) << msg
       end
 
 
