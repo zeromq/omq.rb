@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `RFC.md` is gone. The wire-format spec lives in omq.rs
+  (`doc/lz4-rfc.md`), proposed as zeromq/rfc#200.
+- Require `lz4rip ~> 0.4.0`.
+
 ## [0.5.1] - 2026-12-02
 
 ### Changed

@@ -8,8 +8,7 @@
 # memory. Pick `lz4+tcp://` for CPU- or memory-scarce deployments where
 # the bandwidth savings of zstd aren't worth the per-message CPU.
 #
-# See RFC.md for the wire format (not yet written — scheme is still
-# under development).
+# The wire format is specified in omq.rs: doc/lz4-rfc.md.
 
 require_relative "lz4/version"
 require_relative "lz4/errors"
