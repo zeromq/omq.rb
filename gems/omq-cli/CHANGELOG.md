@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-03
+
+- Require `omq-zstd ~> 0.7` and `omq-lz4 ~> 0.5, >= 0.5.2`. `-z`, `-Z` and
+  `--compress=zstd` send parts above 2^30 - 1 bytes as several Zstandard
+  frames instead of plaintext, which receivers on omq-cli 0.20 cannot
+  decode.
+
 ## 0.20.1 - 2026-11-27
 
 - `--lz4` help reads "LZ4 compression", without "(FAST)".
