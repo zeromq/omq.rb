@@ -873,7 +873,7 @@ pub.bind('ipc://@my-pub')        # multiple endpoints
 
 uri.port                         # => 5556
 uri.to_s                         # => "tcp://*:5556"
-pub.close                        # GC doesn't close sockets
+pub.close                        # GC closes too, but only some time later
 ```
 
 ### Sending and receiving

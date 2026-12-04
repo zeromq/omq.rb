@@ -20,6 +20,10 @@
   short.
 - At exit, the IO thread closes the sockets still open, so what they queued
   goes out within the same limits. It stopped them, dropping it.
+- A socket garbage collected while open is closed, in its own reactor, as
+  `#close` would. It stayed open, with its connections and tasks, until
+  its reactor or the process exited. A socket made with an explicit
+  `parent:` is left to that parent.
 
 ### Fixed
 

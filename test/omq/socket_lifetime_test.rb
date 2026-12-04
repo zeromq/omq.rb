@@ -66,6 +66,65 @@ class OMQSocketLifetimeTest < Minitest::Spec
   end
 
 
+  describe "a socket garbage collected while open" do
+    # Runs GC until the block returns true, giving the socket's reactor
+    # time to close it in between.
+    def collect_until(timeout: 0.5)
+      deadline = Async::Clock.now + timeout
+
+      until yield
+        flunk "socket not closed after GC" if Async::Clock.now > deadline
+
+        GC.start
+        sleep 0.01
+      end
+    end
+
+
+    it "is closed on the IO thread, and sends what it queued" do
+      pull = OMQ::PULL.new
+      port = pull.bind("tcp://127.0.0.1:0").port
+
+      # Made in a thread whose stack is gone once it returned.
+      engine = Thread.new do
+        push = OMQ::PUSH.connect("tcp://127.0.0.1:#{port}")
+        push << "queued"
+        push.engine
+      ensure
+        push = nil
+      end.value
+
+      collect_until { engine.torn_down? }
+
+      pull.recv_timeout = 1
+      assert_equal ["queued"], pull.receive
+    ensure
+      pull&.close
+    end
+
+
+    it "is closed in its Async reactor" do
+      Async do |task|
+        pull = OMQ::PULL.new
+        port = pull.bind("tcp://127.0.0.1:0").port
+
+        engine = task.async do
+          push = OMQ::PUSH.connect("tcp://127.0.0.1:#{port}")
+          push << "queued"
+          push.engine
+        ensure
+          push = nil
+        end.wait
+
+        collect_until { engine.torn_down? }
+        assert_equal ["queued"], pull.receive
+      ensure
+        pull&.close
+      end
+    end
+  end
+
+
   describe "outside Async" do
     it "logs no reconnect failures at exit with sockets left open" do
       output, status = run_script(<<~RUBY)

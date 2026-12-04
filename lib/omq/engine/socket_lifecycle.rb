@@ -76,7 +76,7 @@ module OMQ
         @reconnect_enabled = true
         @on_io_thread      = false
         @parent_task       = nil
-        @root_released     = nil
+        @root_commands     = nil
         @barrier           = nil
       end
 
@@ -127,15 +127,17 @@ module OMQ
       # @param annotation [String, nil] annotation of a spawned root task
       # @param on_reactor_stop [Proc, nil] called if the reactor stops the
       #   spawned root task while the socket is still open
+      # @param on_close_request [Proc, nil] called in the spawned root
+      #   task on {#request_close}
       # @return [Boolean] true on first-time capture, false if already captured
       #
-      def capture_parent_task(parent: nil, annotation: nil, on_reactor_stop: nil)
+      def capture_parent_task(parent: nil, annotation: nil, on_reactor_stop: nil, on_close_request: nil)
         return false if @parent_task
 
         if parent
           @parent_task  = parent
         elsif (task = Async::Task.current?)
-          @parent_task = spawn_root_task(task, annotation, on_reactor_stop)
+          @parent_task = spawn_root_task(task, annotation, on_reactor_stop, on_close_request)
         else
           @parent_task  = Reactor.root_task
           @on_io_thread = true
@@ -165,9 +167,26 @@ module OMQ
       # cancel children that are still finishing, like a connection
       # lingering on close. Call after stopping the {#barrier}.
       def release_root_task
-        released, @root_released = @root_released, nil
+        commands, @root_commands = @root_commands, nil
 
-        released&.resolve(true)
+        commands&.push(:release)
+      end
+
+
+      # Asks the root task {#capture_parent_task} spawned, if any, to
+      # close the socket. Takes no lock, so it works from any thread and
+      # from a finalizer.
+      #
+      # @return [Boolean] false without a spawned root task
+      #
+      def request_close
+        commands = @root_commands
+        return false unless commands
+
+        commands.push(:close)
+        true
+      rescue Async::Queue::ClosedError
+        false
       end
 
 
@@ -202,18 +221,25 @@ module OMQ
       # socket spawns tasks for reconnects and new peers. Transient, like
       # every socket task, so it doesn't keep the reactor running.
       #
+      # It waits for commands on a thread-safe queue: +:close+ from
+      # {#request_close}, and +:release+ once the socket closed.
+      #
       # @param task [Async::Task] the current task
       # @param annotation [String, nil]
       # @param on_reactor_stop [Proc, nil]
+      # @param on_close_request [Proc, nil]
       # @return [Async::Task]
       #
-      def spawn_root_task(task, annotation, on_reactor_stop)
-        released       = Async::Promise.new
-        @root_released = released
+      def spawn_root_task(task, annotation, on_reactor_stop, on_close_request)
+        commands       = Async::Queue.new
+        @root_commands = commands
 
         task.async(transient: true, annotation:) do
-          released.wait
+          while commands.dequeue == :close
+            on_close_request&.call
+          end
         ensure
+          commands.close
           on_reactor_stop&.call if alive?
         end
       end

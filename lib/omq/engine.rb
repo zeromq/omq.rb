@@ -565,6 +565,24 @@ module OMQ
     end
 
 
+    # Closes the socket in its own reactor without waiting, as {#close}
+    # would: for a socket garbage collected while open. Takes no lock,
+    # so a finalizer can call it from any thread. A socket made with an
+    # explicit +parent:+ is left to that parent.
+    #
+    # @return [void]
+    #
+    def close_later
+      return unless @lifecycle.open?
+
+      if @lifecycle.on_io_thread
+        Reactor.post { close }
+      else
+        @lifecycle.request_close
+      end
+    end
+
+
     # Immediate hard stop: skips the linger drain, or cuts one short,
     # and cascades teardown through the socket-level barrier. Intended
     # for crash-path cleanup where {#close}'s drain is either unsafe or
@@ -601,8 +619,9 @@ module OMQ
 
       task = @lifecycle.capture_parent_task(
         parent:,
-        annotation:      "#{@socket_type} socket",
-        on_reactor_stop: method(:stop),
+        annotation:       "#{@socket_type} socket",
+        on_reactor_stop:  method(:stop),
+        on_close_request: method(:close),
       )
 
       return unless task

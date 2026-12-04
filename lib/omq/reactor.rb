@@ -35,6 +35,15 @@ module OMQ
         @task       = nil
       end
 
+
+      # Drops the block once it ran. Async may still refer to a finished
+      # task, and through it to its job; the block must not keep the
+      # socket it refers to from being garbage collected.
+      #
+      def finish!
+        @block = nil
+      end
+
     end
 
 
@@ -144,6 +153,19 @@ module OMQ
           enqueue(job)
           wait_for(job)
         end
+      end
+
+
+      # Runs +block+ on the IO thread without waiting for it, if the IO
+      # thread runs in this process. Its result and errors are dropped.
+      # Takes no lock, so a finalizer can call it.
+      #
+      # @return [void]
+      #
+      def post(&block)
+        return unless @root_task && @pid == Process.pid
+
+        enqueue(Job.new(block, nil, nil))
       end
 
 
@@ -372,6 +394,7 @@ module OMQ
         rescue Exception => error
           job.promise.reject(error)
         ensure
+          job.finish!
           running.delete(job)
         end
       end

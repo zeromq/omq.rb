@@ -8,6 +8,17 @@ module OMQ
   class Socket
     extend Forwardable
 
+    # A finalizer that closes +engine+ once its socket is garbage
+    # collected while open. It must not reference the socket.
+    #
+    # @param engine [Engine]
+    # @return [Proc]
+    #
+    def self.close_on_collect(engine)
+      proc { engine.close_later }
+    end
+
+
     # Creates a new socket and binds it to the given endpoint.
     #
     # @param endpoint [String]
@@ -352,6 +363,10 @@ module OMQ
       raise ArgumentError, "unknown backend: #{backend}" unless engine_class
 
       @engine = engine_class.new(socket_type, @options)
+
+      if @engine.respond_to?(:close_later)
+        ObjectSpace.define_finalizer(self, Socket.close_on_collect(@engine))
+      end
     end
 
 

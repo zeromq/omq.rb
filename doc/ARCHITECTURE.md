@@ -171,6 +171,11 @@ Received parts are frozen binary strings.
 exit, the IO thread closes the sockets still open like `#close`, so what
 they queued still goes out.
 
+A socket garbage collected while open is closed the same way. Its finalizer
+holds only the engine (nothing the engine refers to may refer to the
+socket) and asks the socket's reactor to close it without waiting: a job
+posted to the IO thread, or a command to the socket task in Async.
+
 ## Reconnect
 
 `Engine#connect` builds the transport's dialer and starts a reconnect loop
