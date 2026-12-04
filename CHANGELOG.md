@@ -34,6 +34,10 @@
   stopped started a new one and waited out the linger.
 - Exiting with dialed sockets left open no longer logs
   `Async::Task::FinishedError` warnings from reconnects.
+- `GETTING_STARTED.md` said `linger` defaults to 0. It is `Float::INFINITY`,
+  like libzmq. The Lazy Pirate snippet and the freelance example now set
+  `linger = 0` on retried REQs; with the default, `#close` waited forever
+  for a request no server took.
 
 ## [0.30.3] - 2026-12-03
 

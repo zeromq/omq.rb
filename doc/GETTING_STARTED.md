@@ -586,11 +586,11 @@ Key options:
 |--------------------|---------|------------------------------------------------|
 | `send_timeout`     | `nil`   | Send timeout in seconds. `nil` = block forever  |
 | `recv_timeout`     | `nil`   | Receive timeout in seconds. `nil` = block forever |
-| `linger`           | `0`     | Wait on close. `nil` = forever, `0` = drop      |
-| `identity`         | auto    | Socket identity for ROUTER addressing            |
+| `linger`           | forever | Wait on close (`Float::INFINITY`). `0` = drop   |
+| `identity`         | `""`    | Socket identity for ROUTER addressing (`""` = ROUTER picks one) |
 | `send_hwm`         | 1000    | Send high-water mark (messages)                  |
 | `recv_hwm`         | 1000    | Receive high-water mark (messages)               |
-| `reconnect_interval` | 0.1  | Reconnect interval in seconds. `nil` = disabled  |
+| `reconnect_interval` | 0.1  | Seconds between reconnects. A Range `min..max` backs off |
 | `max_message_size` | `nil`   | Max inbound message size. `nil` = unlimited      |
 
 Timeouts raise `IO::TimeoutError` — standard Ruby IO exceptions. The
@@ -681,7 +681,9 @@ simple to sophisticated:
 
 REQ client sets a receive timeout. No reply? Close the socket, open a
 new one, retry. Give up after N attempts. You must recreate the socket
-because REQ's lockstep state machine is stuck after a missed recv.
+because REQ's lockstep state machine is stuck after a missed recv. Set
+`linger` to 0: with the default, `#close` waits forever for a request
+no server took.
 
 ```ruby
 MAX_RETRIES = 3
@@ -690,12 +692,14 @@ def lazy_pirate_request(endpoint, request)
   MAX_RETRIES.times do |attempt|
     req = OMQ::REQ.connect(endpoint)
     req.recv_timeout = 2.5
+    req.linger       = 0
 
     req << request
     begin
       return req.receive.first
     rescue IO::TimeoutError
       puts "attempt #{attempt + 1} timed out"
+    ensure
       req.close
     end
   end
@@ -868,7 +872,7 @@ pub.bind('ipc://@my-pub')        # multiple endpoints
 
 uri.port                         # => 5556
 uri.to_s                         # => "tcp://*:5556"
-pub.close                        # or let GC handle it
+pub.close                        # GC doesn't close sockets
 ```
 
 ### Sending and receiving
@@ -909,9 +913,10 @@ at the Ruby level.
 
 ### 1. Wrong REQ/REP ordering
 
-REQ requires send-then-receive. Calling `#receive` on a fresh REQ hangs
-forever. If the server crashes mid-request, the REQ is stuck — destroy
-it and create a new one (Lazy Pirate).
+REQ requires send-then-receive. Calling `#receive` on a fresh REQ raises
+`SocketError`. If the server crashes mid-request, the REQ waits for a reply
+that never comes: set `recv_timeout`, then close it with `linger: 0` and
+create a new one (Lazy Pirate).
 
 ### 2. Not setting timeouts
 
@@ -982,8 +987,9 @@ Peer-to-peer               ROUTER ──▶ ROUTER  (hard mode)
 
 1. **Start with the simplest pattern that works.** REQ/REP is fine
    until it isn't.
-2. **`linger` defaults to 0** — sockets close instantly. Override with
-   `linger:` kwarg or `sock.linger =` only when you need delivery guarantees.
+2. **`linger` defaults to forever**, like libzmq: `#close` waits until
+   queued messages are sent. A peer that is gone or stops reading blocks it.
+   Set `linger:` to a few seconds, or 0 to drop queued messages on close.
 3. **PUB/SUB filtering is prefix-based.** `""` = everything.
 4. **Connect from the ephemeral side.** Stable address binds.
 5. **Heartbeat everything** in production.
