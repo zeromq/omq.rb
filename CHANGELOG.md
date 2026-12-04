@@ -4,6 +4,12 @@
 
 ### Added
 
+- `Socket#last_endpoint` returns what the last `#bind` or `#connect`
+  returned, like libzmq's `ZMQ_LAST_ENDPOINT`, so a socket made with
+  `.bind("tcp://127.0.0.1:0")` can tell its port.
+- `#receive(timeout:)` and `#send(message, timeout:)` take a timeout for
+  one call, overriding `read_timeout`/`write_timeout`. `timeout: 0` is
+  libzmq's `ZMQ_DONTWAIT`.
 - `OMQ.poll(*sockets, timeout:)` waits until at least one socket has a
   message to receive and returns those that do, like `zmq_poll` with
   `ZMQ_POLLIN`. The messages stay queued for `#receive`.

@@ -237,6 +237,26 @@ class OMQSocketTest < Minitest::Spec
     end
 
 
+    describe "#last_endpoint" do
+      it "is what the last bind or connect returned, also for .bind" do
+        Async do
+          pull = OMQ::PULL.bind("tcp://127.0.0.1:0")
+          port = pull.last_endpoint.port
+          assert_operator port, :>, 0
+
+          push = OMQ::PUSH.new
+          assert_nil push.last_endpoint
+
+          uri = push.connect("tcp://127.0.0.1:#{port}")
+          assert_equal uri, push.last_endpoint
+        ensure
+          push&.close
+          pull&.close
+        end
+      end
+    end
+
+
     it "raises a clear error when a socket that can't send is asked to" do
       pull  = OMQ::PULL.new
       error = assert_raises(NoMethodError) { pull.send("hello") }
@@ -245,6 +265,57 @@ class OMQSocketTest < Minitest::Spec
       assert_equal "OMQ::PULL", pull.__send__(:class).name
     ensure
       pull&.close
+    end
+
+
+    describe "per-call timeout" do
+      it "receives with timeout: 0 at once, or raises with nothing queued" do
+        Async do
+          pull = OMQ::PULL.bind("inproc://dontwait-recv")
+          push = OMQ::PUSH.connect("inproc://dontwait-recv")
+
+          assert_raises(IO::TimeoutError) { pull.receive(timeout: 0) }
+
+          push << "x"
+          pull.wait_readable(1)
+          assert_equal ["x"], pull.receive(timeout: 0)
+        ensure
+          push&.close
+          pull&.close
+        end
+      end
+
+
+      it "sends with timeout: 0, or raises when the send would block" do
+        Async do
+          push = OMQ::PUSH.new(send_hwm: 1, linger: 0)
+          push.bind("tcp://127.0.0.1:0")
+
+          push.send("a", timeout: 0)
+          assert_raises(IO::TimeoutError) { push.send("b", timeout: 0) }
+        ensure
+          push&.close
+        end
+      end
+
+
+      it "overrides read_timeout, and nil waits forever" do
+        Async do |task|
+          pull = OMQ::PULL.bind("inproc://dontwait-override")
+          push = OMQ::PUSH.connect("inproc://dontwait-override")
+          pull.read_timeout = 0.01
+
+          task.async do
+            sleep 0.05
+            push << "late"
+          end
+
+          assert_equal ["late"], pull.receive(timeout: nil)
+        ensure
+          push&.close
+          pull&.close
+        end
+      end
     end
   end
 end

@@ -53,6 +53,13 @@ module OMQ
     attr_reader :engine
 
 
+    # @return [URI::Generic, nil] what the last {#bind} or {#connect}
+    #   returned, like libzmq's +ZMQ_LAST_ENDPOINT+: the port a bind to
+    #   port 0 got, also for a socket made with +.bind+
+    #
+    attr_reader :last_endpoint
+
+
     # Delegate socket option accessors to @options.
     #
     def_delegators :@options,
@@ -122,7 +129,7 @@ module OMQ
     #
     def bind(endpoint, parent: nil, **opts)
       ensure_parent_task(parent: parent)
-      Reactor.run { @engine.bind(endpoint, **opts) } # TODO: use timeout?
+      @last_endpoint = Reactor.run { @engine.bind(endpoint, **opts) } # TODO: use timeout?
     end
 
 
@@ -134,7 +141,7 @@ module OMQ
     #
     def connect(endpoint, parent: nil, **opts)
       ensure_parent_task(parent: parent)
-      Reactor.run { @engine.connect(endpoint, **opts) } # TODO: use timeout?
+      @last_endpoint = Reactor.run { @engine.connect(endpoint, **opts) } # TODO: use timeout?
     end
 
 

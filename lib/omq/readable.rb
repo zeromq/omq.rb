@@ -10,12 +10,14 @@ module OMQ
 
     # Receives the next message directly from the engine recv queue.
     #
-    # @return [Array<String>] message parts
-    # @raise [IO::TimeoutError] if read_timeout exceeded
+    # @param timeout [Numeric, nil] seconds for this call, nil waits
+    #   forever; 0 raises at once with nothing queued, like libzmq's
+    #   +ZMQ_DONTWAIT+
+    # @return [Array<String>, nil] message parts, or nil once the socket
+    #   is closed
+    # @raise [IO::TimeoutError] if +timeout+ exceeded
     #
-    def receive
-      timeout = @options.read_timeout
-
+    def receive(timeout: @options.read_timeout)
       if timeout || @engine.on_io_thread?
         Reactor.run(timeout:, requeue_to: @engine) { @engine.dequeue_recv }
       else

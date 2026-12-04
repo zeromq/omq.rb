@@ -23,14 +23,15 @@ module OMQ
     # frozen `BINARY` parts.
     #
     # @param message [String, #to_str, Array<String, #to_str>]
+    # @param timeout [Numeric, nil] seconds for this call, nil waits
+    #   forever; 0 raises at once if the send would block, like libzmq's
+    #   +ZMQ_DONTWAIT+
     # @return [self]
-    # @raise [IO::TimeoutError] if write_timeout exceeded
+    # @raise [IO::TimeoutError] if +timeout+ exceeded
     # @raise [NoMethodError] if a part is not String-like
     #
-    def send(message)
+    def send(message, timeout: @options.write_timeout)
       parts = frozen_parts(message)
-
-      timeout = @options.write_timeout
 
       if timeout || @engine.on_io_thread?
         Reactor.run(timeout:) { @engine.enqueue_send(parts) }
