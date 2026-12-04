@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `xpub_verbose` and `xpub_verboser` map to `ZMQ_XPUB_VERBOSE` and
+  `ZMQ_XPUB_VERBOSER`, also when set after the socket was made.
+
 ### Fixed
 
 - `Socket#closed?` raised `NoMethodError`: the engine had no `#closed?`.

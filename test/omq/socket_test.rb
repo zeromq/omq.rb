@@ -57,6 +57,8 @@ class OMQSocketTest < Minitest::Spec
           max_message_parts: 16,
           max_peer_subscriptions: 32,
           conflate: true,
+          xpub_verbose: true,
+          xpub_verboser: true,
           sndbuf: 1024,
           rcvbuf: 2048,
           on_mute: :drop_newest,

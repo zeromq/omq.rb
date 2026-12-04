@@ -6,7 +6,10 @@ module OMQ
     #
     # Subscription/unsubscription messages from peers are delivered to
     # the application as data frames: \x01 + prefix for subscribe,
-    # \x00 + prefix for unsubscribe.
+    # \x00 + prefix for unsubscribe. Like libzmq, only a prefix's first
+    # subscribe and last cancel among all peers are delivered, unless
+    # +xpub_verbose+ (every subscribe) or +xpub_verboser+ (every cancel
+    # too) is set.
     #
     # The recv_queue is a simple bounded queue because messages come from
     # subscription commands, not from peer data pumps.
@@ -23,8 +26,9 @@ module OMQ
       # @param engine [Engine]
       #
       def initialize(engine)
-        @engine     = engine
-        @recv_queue = Routing.build_queue(engine.options.recv_hwm, :block)
+        @engine      = engine
+        @recv_queue  = Routing.build_queue(engine.options.recv_hwm, :block)
+        @topic_peers = Hash.new(0) # prefix => number of peers holding it
 
         init_fan_out(engine)
       end
@@ -75,25 +79,58 @@ module OMQ
       # Expose subscription to application as data message.
       #
       def on_subscribe(conn, prefix)
+        added = !@subscriptions[conn].include?(prefix)
         super
-        @recv_queue.enqueue(["\x01#{prefix}".b])
+
+        first = added && (@topic_peers[prefix] += 1) == 1
+        @recv_queue.enqueue(["\x01#{prefix}".b]) if first || verbose_subscribes?
+      end
+
+
+      # Counts a peer out of +prefix+.
+      #
+      # @return [Boolean] true if no peer holds it any more
+      #
+      def forget(prefix)
+        count = @topic_peers[prefix] - 1
+
+        if count.zero?
+          @topic_peers.delete(prefix)
+          true
+        else
+          @topic_peers[prefix] = count
+          false
+        end
+      end
+
+
+      def verbose_subscribes?
+        options = @engine.options
+        options.xpub_verbose || options.xpub_verboser
+      end
+
+
+      def verbose_cancels?
+        @engine.options.xpub_verboser
       end
 
 
       # Expose unsubscription to application as data message.
       #
       # A lost subscriber's subscriptions end with it. Report a cancel
-      # per prefix, as libzmq does, so a forwarder can drop them
-      # upstream. Queued from its own task: teardown must not block on a
-      # full receive queue.
+      # per prefix no other peer holds, as libzmq does, so a forwarder
+      # can drop them upstream. Queued from its own task: teardown must
+      # not block on a full receive queue.
       #
       # @param prefixes [PrefixSet, nil]
       #
       def report_lost_subscriptions(prefixes)
         return if prefixes.nil? || prefixes.empty?
-        return if @engine.closed?
 
-        cancels = prefixes.map { |prefix| ["\x00#{prefix}".b] }
+        lost = prefixes.select { |prefix| forget(prefix) || verbose_cancels? }
+        return if lost.empty? || @engine.closed?
+
+        cancels = lost.map { |prefix| ["\x00#{prefix}".b] }
 
         @engine.barrier.async(transient: true, annotation: "xpub lost subscriptions") do
           cancels.each { |msg| @recv_queue.enqueue(msg) }
@@ -104,8 +141,11 @@ module OMQ
 
 
       def on_cancel(conn, prefix)
+        held = @subscriptions[conn]&.include?(prefix)
         super
-        @recv_queue.enqueue(["\x00#{prefix}".b])
+
+        last = held && forget(prefix)
+        @recv_queue.enqueue(["\x00#{prefix}".b]) if last || verbose_cancels?
       end
 
     end

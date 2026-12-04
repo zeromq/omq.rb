@@ -128,6 +128,21 @@ class OMQBackendLibzmqLibzmqTest < Minitest::Spec
       end
     end
 
+    it "passes xpub_verbose to libzmq" do
+      Async do
+        xpub = OMQ::XPUB.new(backend: :libzmq)
+        xpub.xpub_verbose = true
+        port = xpub.bind("tcp://127.0.0.1:0").port
+
+        subs = 2.times.map { OMQ::SUB.connect("tcp://127.0.0.1:#{port}", subscribe: "news.") }
+        assert_equal [["\x01news.".b]] * 2, 2.times.map { xpub.receive }
+      ensure
+        subs&.each(&:close)
+        xpub&.close
+      end
+    end
+
+
     it "PUB/SUB subscribe to everything" do
       Async do
         pub = OMQ::PUB.new(backend: :libzmq)

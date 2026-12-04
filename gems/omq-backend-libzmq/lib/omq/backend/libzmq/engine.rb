@@ -502,6 +502,9 @@ module OMQ
         when :set_identity
           set_bytes_option(L::ZMQ_IDENTITY, args[0])
           result&.push(nil)
+        when :set_int_option
+          set_int_option(args[0], args[1])
+          result&.push(nil)
         when :subscribe
           set_bytes_option(L::ZMQ_SUBSCRIBE, args[0])
           result&.push(nil)
@@ -669,6 +672,17 @@ module OMQ
         if id && !id.empty?
           send_cmd(:set_identity, id)
         end
+
+        sync_flags
+      end
+
+
+      # Re-syncs flags the user may set after construction, when the
+      # socket binds or connects.
+      #
+      def sync_flags
+        send_cmd(:set_int_option, L::ZMQ_XPUB_VERBOSE, 1) if @options.xpub_verbose
+        send_cmd(:set_int_option, L::ZMQ_XPUB_VERBOSER, 1) if @options.xpub_verboser
       end
 
 

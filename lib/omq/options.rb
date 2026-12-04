@@ -42,6 +42,8 @@ module OMQ
       @max_message_parts     = 1024     # frames per received message, nil = unlimited
       @max_peer_subscriptions = 65_536  # prefixes/groups one peer may hold, nil = unlimited
       @conflate              = false
+      @xpub_verbose          = false
+      @xpub_verboser         = false
       @sndbuf                = nil   # bytes, nil = OS default
       @rcvbuf                = nil   # bytes, nil = OS default
       @on_mute               = :block   # :block, :drop_newest, :drop_oldest
@@ -62,6 +64,12 @@ module OMQ
     #   @return [Boolean] raise on unroutable messages (default false)
     # @!attribute conflate
     #   @return [Boolean] keep only the latest message per topic (default false)
+    # @!attribute xpub_verbose
+    #   @return [Boolean] XPUB reports every subscribe, not only a topic's
+    #     first (default false, libzmq's ZMQ_XPUB_VERBOSE)
+    # @!attribute xpub_verboser
+    #   @return [Boolean] XPUB also reports every cancel, not only a
+    #     topic's last (default false, libzmq's ZMQ_XPUB_VERBOSER)
     # @!attribute read_timeout
     #   @return [Numeric, nil] read timeout in seconds (nil = no timeout)
     # @!attribute write_timeout
@@ -101,6 +109,7 @@ module OMQ
                   :on_mute
 
     attr_accessor :router_mandatory,  :conflate,
+                  :xpub_verbose,      :xpub_verboser,
                   :mechanism
 
 

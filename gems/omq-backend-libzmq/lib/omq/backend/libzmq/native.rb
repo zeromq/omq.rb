@@ -108,6 +108,8 @@ module OMQ
       ZMQ_RECONNECT_IVL     = 18
       ZMQ_RECONNECT_IVL_MAX = 21
       ZMQ_CONFLATE     = 54
+      ZMQ_XPUB_VERBOSE  = 40
+      ZMQ_XPUB_VERBOSER = 78
 
 
       # zmq_msg_t is 64 bytes on all platforms

@@ -74,6 +74,8 @@ module OMQ
       :router_mandatory,      :router_mandatory=,
       :router_mandatory?,
       :conflate,              :conflate=,
+      :xpub_verbose,          :xpub_verbose=,
+      :xpub_verboser,         :xpub_verboser=,
       :reconnect_interval,    :reconnect_interval=,
       :heartbeat_interval,    :heartbeat_interval=,
       :heartbeat_ttl,         :heartbeat_ttl=,

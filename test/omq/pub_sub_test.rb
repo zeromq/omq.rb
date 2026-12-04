@@ -289,7 +289,9 @@ class OMQPubSubTest < Minitest::Spec
 
     it "counts subscriptions like libzmq" do
       Async do
-        xpub = OMQ::XPUB.bind("inproc://pubsub-counted")
+        xpub = OMQ::XPUB.new
+        xpub.xpub_verboser = true # every subscribe and cancel the SUB sends
+        xpub.bind("inproc://pubsub-counted")
         sub  = OMQ::SUB.connect("inproc://pubsub-counted")
 
         sub.subscribe("a")
@@ -398,6 +400,54 @@ class OMQPubSubTest < Minitest::Spec
         pub&.close
       end
     end
+
+    it "XPUB reports a topic's first subscribe and last cancel only, like libzmq" do
+      Async do
+        xpub = OMQ::XPUB.bind("inproc://xpub-dedup")
+        a    = OMQ::SUB.connect("inproc://xpub-dedup", subscribe: "news.")
+        assert_equal ["\x01news.".b], xpub.receive
+
+        b = OMQ::SUB.connect("inproc://xpub-dedup", subscribe: "news.")
+        b.subscribe("sports.")
+        assert_equal ["\x01sports.".b], xpub.receive
+
+        a.unsubscribe("news.")
+        b.unsubscribe("news.")
+        assert_equal ["\x00news.".b], xpub.receive
+
+        b.close
+        assert_equal ["\x00sports.".b], xpub.receive
+        assert_raises(IO::TimeoutError) { xpub.receive(timeout: 0.02) }
+      ensure
+        a&.close
+        b&.close
+        xpub&.close
+      end
+    end
+
+
+    it "XPUB reports every subscribe with xpub_verbose, and every cancel with xpub_verboser" do
+      Async do
+        xpub = OMQ::XPUB.new
+        xpub.xpub_verboser = true
+        xpub.bind("inproc://xpub-verbose")
+
+        a = OMQ::SUB.connect("inproc://xpub-verbose", subscribe: "news.")
+        assert_equal ["\x01news.".b], xpub.receive
+        b = OMQ::SUB.connect("inproc://xpub-verbose", subscribe: "news.")
+        assert_equal ["\x01news.".b], xpub.receive
+
+        a.unsubscribe("news.")
+        assert_equal ["\x00news.".b], xpub.receive
+        b.close
+        assert_equal ["\x00news.".b], xpub.receive
+      ensure
+        a&.close
+        b&.close
+        xpub&.close
+      end
+    end
+
 
     it "XPUB receives unsubscription notifications" do
       Async do

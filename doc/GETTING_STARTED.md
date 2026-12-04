@@ -394,7 +394,10 @@ return path peels off one identity.
 Like PUB/SUB but subscription events are exposed as data frames
 (`\x01topic` to subscribe, `\x00topic` to unsubscribe). This lets you
 build subscription-forwarding proxies — essential for multi-hop pub-sub
-topologies.
+topologies. Like libzmq, XPUB reports only a topic's first subscribe and
+last cancel across its subscribers, which is what a proxy forwards
+upstream. Set `xpub_verbose` for every subscribe, `xpub_verboser` for
+every cancel too.
 
 ```ruby
 Async do |task|

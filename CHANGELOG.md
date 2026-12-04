@@ -4,6 +4,9 @@
 
 ### Added
 
+- `xpub_verbose` and `xpub_verboser` options, like libzmq's
+  `ZMQ_XPUB_VERBOSE` and `ZMQ_XPUB_VERBOSER`: XPUB reports every subscribe,
+  and with `xpub_verboser` every cancel too.
 - `Socket#last_endpoint` returns what the last `#bind` or `#connect`
   returned, like libzmq's `ZMQ_LAST_ENDPOINT`, so a socket made with
   `.bind("tcp://127.0.0.1:0")` can tell its port.
@@ -19,6 +22,9 @@
 
 ### Changed
 
+- XPUB reports a topic's subscribe only when its first subscriber asks for
+  it, and its cancel only when its last subscriber cancels or leaves, like
+  libzmq. It reported every one, so a proxy forwarded duplicates upstream.
 - REQ and REP raise `OMQ::StateError` for an operation out of order, and a
   ROUTER with `router_mandatory` raises `OMQ::UnroutableError` for an
   unknown identity, like libzmq's `EFSM` and `EHOSTUNREACH`. Both raised
