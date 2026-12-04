@@ -108,9 +108,11 @@ Work-stealing sockets (PUSH, SCATTER, DEALER, REQ, PAIR, CLIENT, CHANNEL)
 have one send queue per socket, bounded by `send_hwm`. Every connection's
 send pump races to drain it, taking at most its share of what is queued,
 split with the pumps waiting for work. A burst is dealt evenly, like
-libzmq's round-robin. A slow peer's pump blocks on its own flush while the
-others keep draining. Messages queued before any peer connects wait in the
-same queue.
+libzmq's round-robin. A pump back from writing leaves queued messages to
+the pumps already woken for them, so one message at a time alternates too,
+whichever pump the selector runs first. A slow peer's pump blocks on its
+own flush while the others keep draining. Messages queued before any peer
+connects wait in the same queue.
 
 PUB, XPUB and identity routing (ROUTER, SERVER, PEER) have one bounded queue
 per connection. PUB and XPUB queue a message only for peers subscribed to its
