@@ -26,6 +26,8 @@
 - `#receive` and `#send` with `recv_timeout` or `send_timeout` work from a
   thread outside the socket's reactor. They raised `RuntimeError: No async
   task available!`.
+- `#close` works in a signal trap handler (`trap("INT") { socket.close }`).
+  It raised `ThreadError: can't be called from trap context`.
 - Exiting with dialed sockets left open no longer logs
   `Async::Task::FinishedError` warnings from reconnects.
 

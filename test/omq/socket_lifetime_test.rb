@@ -81,5 +81,21 @@ class OMQSocketLifetimeTest < Minitest::Spec
       assert_equal "", output
     end
 
+
+    it "closes a socket from a signal trap" do
+      output, status = run_script(<<~RUBY)
+        rep = OMQ::REP.bind("ipc://@omq-test-trap-close-\#{Process.pid}")
+        trap("INT") { rep.close }
+        Thread.new do
+          Thread.pass until Thread.main.stop?
+          Process.kill("INT", Process.pid)
+        end
+        p [rep.receive, rep.closed?]
+      RUBY
+
+      refute_nil status, "process hung:\n#{output}"
+      assert_predicate status, :success?, output
+      assert_equal "[nil, true]\n", output
+    end
   end
 end

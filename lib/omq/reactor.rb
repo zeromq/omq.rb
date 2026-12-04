@@ -104,7 +104,9 @@ module OMQ
       # calling thread stops waiting (+Interrupt+, +Thread#raise+,
       # +Thread#kill+), the dispatched work is cancelled before it
       # consumes anything; a message it already dequeued goes back to
-      # +requeue_to+.
+      # +requeue_to+. A trap handler waits from a helper thread, since
+      # it can't take the lock waiting needs (e.g. +trap("INT") {
+      # socket.close }+).
       #
       # @param timeout [Numeric, nil] timeout in seconds
       # @param requeue_to [#requeue_recv, nil] marks the block as a
@@ -126,6 +128,8 @@ module OMQ
           else
             yield
           end
+        elsif in_trap_handler?
+          Thread.new { run(timeout:, requeue_to:, &block) }.value
         else
           job = Job.new(block, timeout, requeue_to)
           root_task # ensure started
@@ -184,6 +188,18 @@ module OMQ
 
 
       private
+
+
+      # Ruby raises +ThreadError+ when a signal trap handler takes a
+      # Mutex, and has no other way to tell that code runs in one.
+      #
+      # @return [Boolean]
+      #
+      def in_trap_handler?
+        Mutex.new.synchronize { false }
+      rescue ThreadError
+        true
+      end
 
 
       def reset_after_fork
