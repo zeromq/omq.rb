@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `Socket#closed?` raised `NoMethodError`: the engine had no `#closed?`.
+
 ## [0.3.5] - 2026-11-27
 
 ### Fixed

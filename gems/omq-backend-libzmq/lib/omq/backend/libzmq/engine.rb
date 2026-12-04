@@ -248,6 +248,12 @@ module OMQ
       end
 
 
+      # @return [Boolean] true once {#close} has started
+      def closed?
+        @closed
+      end
+
+
       # Captures the current Async task as the parent for I/O scheduling.
       # +parent:+ is accepted for API compatibility with the pure-Ruby
       # engine but has no effect: the libzmq backend runs its own I/O
