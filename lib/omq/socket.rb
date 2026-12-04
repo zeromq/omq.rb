@@ -205,6 +205,12 @@ module OMQ
     # The block receives {MonitorEvent} instances until the socket is
     # closed or the returned task is stopped.
     #
+    # The block runs in the socket's reactor: for a socket made outside
+    # Async, on the shared IO thread that does the I/O of every such
+    # socket in the process. A block that blocks without the fiber
+    # scheduler, or computes for long, stalls them all. To handle events
+    # on a thread of your own, push them onto a +Thread::Queue+ there.
+    #
     # @yield [event] called for each lifecycle event
     # @yieldparam event [MonitorEvent]
     # @return [Async::Task] the monitor task (call +#stop+ to end early)
