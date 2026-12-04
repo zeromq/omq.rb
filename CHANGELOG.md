@@ -45,6 +45,12 @@
 
 ### Fixed
 
+- A PUB or XPUB send loop in Async that never yields no longer drops all
+  past `send_hwm` while the subscriber keeps up. A full queue drops only
+  after its send pump had two reactor turns to drain it, as libzmq's IO
+  thread drains in parallel. A subscriber that stopped reading still costs
+  the publisher no wait. The same holds for receive queues with a drop
+  `on_mute`.
 - PUSH, SCATTER, DEALER, REQ, CLIENT and CHANNEL deal a burst evenly among
   idle peers, like libzmq's round-robin. The first send pump to wake took
   up to 256 queued messages, so 100 tasks sent at once to 4 workers all

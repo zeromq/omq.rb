@@ -241,6 +241,52 @@ class OMQPubSubTest < Minitest::Spec
     end
 
 
+    it "lets the send pump drain before dropping in a loop that never yields" do
+      Async do
+        pub  = OMQ::PUB.new(send_hwm: 10, linger: 0)
+        port = pub.bind("tcp://127.0.0.1:0").port
+        sub  = OMQ::SUB.connect("tcp://127.0.0.1:#{port}", subscribe: "", recv_timeout: 1)
+        pub.subscriber_joined.wait
+
+        1000.times { |i| pub << i.to_s }
+
+        assert_equal (0...1000).map(&:to_s), 1000.times.map { sub.receive.first }
+      ensure
+        sub&.close
+        pub&.close
+      end
+    end
+
+
+    it "drops for a subscriber that stopped reading without stalling the publisher" do
+      server = TCPServer.new("127.0.0.1", 0)
+      port   = server.addr[1]
+
+      # A subscriber that completes the handshake and then never reads.
+      peer = Thread.new do
+        sock = server.accept
+        conn = Protocol::ZMTP::Connection.new(IO::Stream::Buffered.wrap(sock), socket_type: "SUB", as_server: true)
+        conn.handshake!
+        conn.send_command(Protocol::ZMTP::Codec::Command.subscribe(""))
+        sock
+      end
+
+      Async do
+        pub = OMQ::PUB.new(send_hwm: 10, linger: 0)
+        pub.connect("tcp://127.0.0.1:#{port}")
+        pub.subscriber_joined.wait
+
+        # Fills the kernel buffers, then drops.
+        2000.times { pub << "x" * 65_536 }
+      ensure
+        pub&.close
+      end
+    ensure
+      peer&.value&.close
+      server&.close
+    end
+
+
     it "counts subscriptions like libzmq" do
       Async do
         xpub = OMQ::XPUB.bind("inproc://pubsub-counted")
