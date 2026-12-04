@@ -353,6 +353,10 @@ Async do |task|
 end
 ```
 
+`OMQ.proxy(frontend, backend)` does the same, like `zmq_proxy`: it forwards
+each way until either socket closes, and takes `capture:` for a socket that
+gets a copy of every message.
+
 → see the broker test in [`examples/zguide/01_req_rep.rb`](examples/zguide/01_req_rep.rb)
 
 ### The envelope through a ROUTER chain
@@ -414,6 +418,8 @@ Async do |task|
   end
 end
 ```
+
+`OMQ.proxy(xsub, xpub)` does the same.
 
 → see [`examples/zguide/02_pub_sub.rb`](examples/zguide/02_pub_sub.rb)
 
@@ -906,6 +912,25 @@ msg.first              # first frame
 
 socket.__send__(:some_method)  # for Object#send metaprogramming
 ```
+
+### Waiting on several sockets
+
+With Async, give each socket a task. Code ported from `zmq_poll` can wait
+instead, without receiving:
+
+```ruby
+socket.wait_readable(1)   # => true once a message is queued, nil after 1 s
+socket.wait_writable(1)   # => true once a send won't block on a full queue
+
+OMQ.poll(tasks, weather, timeout: 1).each do |socket|
+  handle(socket.receive)  # the message poll saw, at once
+end
+```
+
+`OMQ.poll` returns the sockets with a message queued, or `[]` after the
+timeout. `wait_readable` and `wait_writable` also return `true` once the
+socket is closed, as `#receive` then returns `nil` and `#send` raises at
+once, so `OMQ.poll` returns a closed socket too.
 
 ### Socket types and their mixins
 

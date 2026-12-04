@@ -426,13 +426,15 @@ module OMQ
 
     # Runs a send pump's write of a batch it took off a queue. Until the
     # block returns, {#drain_send_queues} counts the batch as unsent, so
-    # #close doesn't tear the connection down under the write.
+    # #close doesn't tear the connection down under the write. Taking
+    # the batch made room in the queue, so it wakes {#wait_writable}.
     #
     # @yield the write and flush
     # @return [Object] the block's value
     #
     def sending_batch
       @batches_sending += 1
+      wake_writers
       yield
     ensure
       @batches_sending -= 1
@@ -465,6 +467,39 @@ module OMQ
     #
     def requeue_recv(msg)
       (@requeued ||= []) << msg
+    end
+
+
+    # Waits until a message can be received, and keeps it for the next
+    # {#dequeue_recv}. Also returns once the socket is closed.
+    #
+    # @return [true]
+    #
+    def wait_readable
+      return true if @requeued && !@requeued.empty?
+
+      msg = dequeue_recv
+      requeue_recv(msg) if msg
+      true
+    end
+
+
+    # Waits until a send wouldn't block on a full send queue. Also
+    # returns once the socket is closed, as a send then raises at once.
+    # The waiter may run in another reactor, so it waits on a promise,
+    # which it takes before it checks for room: a pump that frees room
+    # after the check resolves it.
+    #
+    # @return [true]
+    #
+    def wait_writable
+      loop do
+        signal = (@room_signal ||= Async::Promise.new)
+        return true unless @lifecycle.alive?
+        return true if send_room?
+
+        signal.wait
+      end
     end
 
 
@@ -780,6 +815,27 @@ module OMQ
     #
     def wake_receivers
       @routing.wake_receivers if @routing.respond_to?(:wake_receivers)
+      wake_writers
+    end
+
+
+    # Wakes fibers in {#wait_writable}, in any reactor, to check again.
+    #
+    def wake_writers
+      signal = @room_signal
+      return unless signal
+
+      @room_signal = nil
+      signal.resolve(true)
+    end
+
+
+    # @return [Boolean] whether a send wouldn't block on a full queue.
+    #   Routings that never block a send, such as ROUTER, have no
+    #   +send_room?+.
+    #
+    def send_room?
+      !routing.respond_to?(:send_room?) || routing.send_room?
     end
 
 
@@ -987,11 +1043,12 @@ module OMQ
     end
 
 
-    # Wakes fibers blocked in a send (they raise {SocketClosedError}) or
-    # a receive (they get +nil+).
+    # Wakes fibers blocked in a send (they raise {SocketClosedError}), a
+    # receive (they get +nil+) or {#wait_writable}.
     #
     def close_routing_queues
       @routing.close_queues if @routing.respond_to?(:close_queues)
+      wake_writers
     end
 
   end

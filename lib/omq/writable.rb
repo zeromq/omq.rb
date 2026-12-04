@@ -52,13 +52,23 @@ module OMQ
     end
 
 
-    # Waits until the socket is writable.
+    # Waits until a send wouldn't block on a full send queue. Like
+    # +zmq_poll+ with +ZMQ_POLLOUT+. Sockets that drop instead of
+    # blocking, such as PUB with the default +on_mute+ or ROUTER, are
+    # always writable. Also true once the socket is closed, as {#send}
+    # then raises at once.
     #
-    # @param timeout [Numeric, nil] timeout in seconds
-    # @return [true]
+    # @param timeout [Numeric, nil] timeout in seconds; nil waits forever
+    # @return [true, nil] nil if the queue stayed full for +timeout+
     #
     def wait_writable(timeout = @options.write_timeout)
-      true
+      if timeout || @engine.on_io_thread?
+        Reactor.run(timeout:) { @engine.wait_writable }
+      else
+        @engine.wait_writable
+      end
+    rescue IO::TimeoutError
+      nil
     end
 
 

@@ -118,6 +118,28 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
       end
 
 
+      it "waits for a message with wait_readable and leaves it for receive" do
+        run_backend do
+          pull = OMQ::PULL.new(backend: BACKEND)
+          port = bind_port(pull)
+          push = OMQ::PUSH.new(backend: BACKEND)
+          push.connect("tcp://127.0.0.1:#{port}")
+
+          assert_nil pull.wait_readable(0.05)
+          assert_equal true, push.wait_writable(0)
+
+          push << "a"
+          push << "b"
+          assert_equal true, pull.wait_readable(1)
+          assert_equal ["a"], pull.receive
+          assert_equal ["b"], pull.receive
+        ensure
+          push&.close
+          pull&.close
+        end
+      end
+
+
       it "close_read wakes a blocked receive with nil" do
         run_backend do |task|
           pull = OMQ::PULL.new(backend: BACKEND)

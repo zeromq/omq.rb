@@ -295,10 +295,45 @@ module OMQ
       # @return [Array<String>] multipart message
       def dequeue_recv
         raise_if_dead!
+        return @requeued.shift if @requeued && !@requeued.empty?
+
         ensure_io_thread
         msg = wait_for_message
         raise_if_dead! if msg.nil?
         msg
+      end
+
+
+      # Hands back a message whose cross-thread receiver gave up after it
+      # was dequeued (see {OMQ::Reactor.run}), or that {#wait_readable}
+      # took. The next {#dequeue_recv} returns it.
+      #
+      def requeue_recv(msg)
+        (@requeued ||= []) << msg
+      end
+
+
+      # Waits until a message can be received, and keeps it for the
+      # next {#dequeue_recv}.
+      #
+      # @return [true]
+      #
+      def wait_readable
+        return true if @requeued && !@requeued.empty?
+
+        msg = dequeue_recv
+        requeue_recv(msg) if msg
+        true
+      end
+
+
+      # Sends go to the I/O thread on an unbounded queue, so they never
+      # block.
+      #
+      # @return [true]
+      #
+      def wait_writable
+        true
       end
 
 

@@ -24,13 +24,22 @@ module OMQ
     end
 
 
-    # Waits until the socket is readable.
+    # Waits until a message can be received, without receiving it: the
+    # next {#receive} returns it at once. Like +zmq_poll+ with
+    # +ZMQ_POLLIN+. Also true once the socket is closed, as {#receive}
+    # then returns +nil+ at once. See {OMQ.poll} for several sockets.
     #
-    # @param timeout [Numeric, nil] timeout in seconds
-    # @return [true]
+    # @param timeout [Numeric, nil] timeout in seconds; nil waits forever
+    # @return [true, nil] nil if nothing arrived within +timeout+
     #
     def wait_readable(timeout = @options.read_timeout)
-      true
+      if timeout || @engine.on_io_thread?
+        Reactor.run(timeout:) { @engine.wait_readable }
+      else
+        @engine.wait_readable
+      end
+    rescue IO::TimeoutError
+      nil
     end
   end
 end

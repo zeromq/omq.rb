@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- `OMQ.poll(*sockets, timeout:)` waits until at least one socket has a
+  message to receive and returns those that do, like `zmq_poll` with
+  `ZMQ_POLLIN`. The messages stay queued for `#receive`.
+- `OMQ.proxy(frontend, backend, capture: nil)` forwards messages each way
+  a socket can receive and the other send, like `zmq_proxy`, until one
+  of them closes.
+
 ### Changed
 
 - `#send` leaves the caller's strings and Array untouched. Parts that aren't
@@ -45,6 +54,11 @@
 
 ### Fixed
 
+- `#wait_readable(timeout)` waits until a message can be received, without
+  receiving it, and returns `nil` after the timeout. `#wait_writable` waits
+  while the send queue is full. Both returned `true` at once, so a poll
+  loop built on them spun or blocked in `#receive`. The libzmq and Rust
+  backends wait for readable too; their sends never block.
 - A PUB or XPUB send loop in Async that never yields no longer drops all
   past `send_hwm` while the subscriber keeps up. A full queue drops only
   after its send pump had two reactor turns to drain it, as libzmq's IO

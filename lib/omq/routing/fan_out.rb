@@ -33,6 +33,14 @@ module OMQ
       end
 
 
+      # @return [Boolean] whether a send wouldn't block on a full
+      #   subscriber queue (only with +on_mute: :block+)
+      #
+      def send_room?
+        @fan_out_targets.all? { |_, q| Routing.room?(q) }
+      end
+
+
       private
 
 
