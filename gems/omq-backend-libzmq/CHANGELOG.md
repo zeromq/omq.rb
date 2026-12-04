@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- `tcp_keepalive`, `tcp_keepalive_idle`, `tcp_keepalive_interval` and
+  `tcp_keepalive_count` map to libzmq's `ZMQ_TCP_KEEPALIVE*`.
+- `xpub_verbose` and `xpub_verboser` map to `ZMQ_XPUB_VERBOSE` and
+  `ZMQ_XPUB_VERBOSER`, also when set after the socket was made.
+
+### Changed
+
+- ROUTER sockets set `ZMQ_ROUTER_HANDOVER`, so a newer peer takes over an
+  identity, as in the Ruby engine. libzmq kept the first peer.
+
+### Fixed
+
+- `Socket#closed?` raised `NoMethodError`: the engine had no `#closed?`.
+- `#wait_readable(timeout)` waits until a message can be received and keeps
+  it for `#receive`, and `#wait_writable` returns `true` (sends never
+  block). Both returned `true` at once.
+- A receive outside Async that was interrupted after it took a message
+  lost the message: the engine had no `#requeue_recv`. The next `#receive`
+  now gets it.
+
 ## [0.3.5] - 2026-11-27
 
 ### Fixed

@@ -35,6 +35,15 @@ module OMQ
         @task       = nil
       end
 
+
+      # Drops the block once it ran. Async may still refer to a finished
+      # task, and through it to its job; the block must not keep the
+      # socket it refers to from being garbage collected.
+      #
+      def finish!
+        @block = nil
+      end
+
     end
 
 
@@ -55,12 +64,25 @@ module OMQ
     @root_task  = nil
     @work_queue = nil
     @lingers    = Hash.new(0) # linger value → count of active sockets
+    @engines    = Set.new     # open Ruby engines on the IO thread
 
 
     class << self
-      # @return [Hash{Numeric => Integer}] linger value → active socket count
+      # @return [Hash{Numeric => Integer}] linger value → active socket
+      #   count, for sockets native backends run
       #
       attr_reader :lingers
+
+
+      # @return [Set<Engine>] Ruby engines the IO thread runs, until
+      #   they finished closing
+      #
+      attr_reader :engines
+
+
+      # @return [Thread, nil] the IO thread, once started
+      #
+      attr_reader :thread
 
 
       def native_fiber_scheduler?
@@ -104,7 +126,9 @@ module OMQ
       # calling thread stops waiting (+Interrupt+, +Thread#raise+,
       # +Thread#kill+), the dispatched work is cancelled before it
       # consumes anything; a message it already dequeued goes back to
-      # +requeue_to+.
+      # +requeue_to+. A trap handler waits from a helper thread, since
+      # it can't take the lock waiting needs (e.g. +trap("INT") {
+      # socket.close }+).
       #
       # @param timeout [Numeric, nil] timeout in seconds
       # @param requeue_to [#requeue_recv, nil] marks the block as a
@@ -126,6 +150,8 @@ module OMQ
           else
             yield
           end
+        elsif in_trap_handler?
+          Thread.new { run(timeout:, requeue_to:, &block) }.value
         else
           job = Job.new(block, timeout, requeue_to)
           root_task # ensure started
@@ -135,12 +161,45 @@ module OMQ
       end
 
 
-      # Registers a socket's linger value.
+      # Runs +block+ on the IO thread without waiting for it, if the IO
+      # thread runs in this process. Its result and errors are dropped.
+      # Takes no lock, so a finalizer can call it.
+      #
+      # @return [void]
+      #
+      def post(&block)
+        return unless @root_task && @pid == Process.pid
+
+        enqueue(Job.new(block, nil, nil))
+      end
+
+
+      # Registers the linger of a socket a native backend runs off the
+      # IO thread. {.stop!} waits up to the longest one.
       #
       # @param seconds [Numeric, nil] linger value
       #
       def track_linger(seconds)
         @lingers[seconds || 0] += 1
+      end
+
+
+      # Registers an open Ruby engine that runs on the IO thread, so
+      # stopping the IO thread closes it too, and waits for its linger.
+      #
+      # @param engine [Engine]
+      #
+      def register(engine)
+        @engines << engine
+      end
+
+
+      # Unregisters an engine once it closed.
+      #
+      # @param engine [Engine]
+      #
+      def unregister(engine)
+        @engines.delete(engine)
       end
 
 
@@ -170,29 +229,59 @@ module OMQ
 
         return unless @thread&.alive?
 
-        max_linger = @lingers.empty? ? 0 : @lingers.keys.max
+        wait = exit_wait
 
         @work_queue << nil if @work_queue
-        @thread&.join(max_linger + 1)
+        @thread&.join(wait + 1)
 
         @thread     = nil
         @root_task  = nil
         @work_queue = nil
         @pid        = nil
         @lingers.clear
+        @engines.clear
       end
 
 
       private
 
 
+      # Seconds {.stop!} waits for the IO thread to finish: the longest
+      # linger of its sockets, an infinite one counting as
+      # {Engine.exit_linger}.
+      #
+      # @return [Numeric]
+      #
+      def exit_wait
+        lingers = @lingers.keys + @engines.to_a.map { |engine| engine.options.linger }
+
+        lingers.map { |linger| linger&.finite? ? linger : Engine.exit_linger }.max || 0
+      end
+
+
+      # Ruby raises +ThreadError+ when a signal trap handler takes a
+      # Mutex, and has no other way to tell that code runs in one.
+      #
+      # @return [Boolean]
+      #
+      def in_trap_handler?
+        Mutex.new.synchronize { false }
+      rescue ThreadError
+        true
+      end
+
+
       def reset_after_fork
+        parent = @pid
+        @engines.each { |engine| engine.forked!(parent) }
+
         @mutex      = Mutex.new
         @thread     = nil
         @root_task  = nil
         @work_queue = nil
         @pid        = nil
         @lingers.clear
+        @engines.clear
       end
 
 
@@ -251,8 +340,11 @@ module OMQ
       #
       # Processes work items dispatched via {.run} while engine
       # tasks (accept loops, pumps, etc.) run as transient children.
-      # On shutdown, stops jobs still blocked so their threads wake up
-      # and the reactor can exit.
+      # On shutdown, closes the engines still open first, so a thread
+      # woken from a blocked call sees its socket closed, then stops jobs
+      # still blocked so their threads wake up. The reactor exits once
+      # the closed sockets finished lingering: up to their linger, or
+      # {Engine.exit_linger} for an infinite one.
       #
       # @param ready [Thread::Queue] receives the root task once started
       #
@@ -274,6 +366,7 @@ module OMQ
             end
           ensure
             queue.close
+            @engines.to_a.each(&:close)
 
             # Jobs enqueued after the stop signal never start.
             while (item = queue.dequeue)
@@ -309,6 +402,7 @@ module OMQ
         rescue Exception => error
           job.promise.reject(error)
         ensure
+          job.finish!
           running.delete(job)
         end
       end

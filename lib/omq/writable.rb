@@ -23,26 +23,25 @@ module OMQ
     # frozen `BINARY` parts.
     #
     # @param message [String, #to_str, Array<String, #to_str>]
+    # @param timeout [Numeric, nil] seconds for this call, nil waits
+    #   forever; 0 raises at once if the send would block, like libzmq's
+    #   +ZMQ_DONTWAIT+
     # @return [self]
-    # @raise [IO::TimeoutError] if write_timeout exceeded
+    # @raise [IO::TimeoutError] if +timeout+ exceeded
     # @raise [NoMethodError] if a part is not String-like
     #
-    def send(message)
+    def send(message, timeout: @options.write_timeout)
       parts = frozen_parts(message)
 
-      if @engine.on_io_thread?
-        Reactor.run(timeout: @options.write_timeout) { @engine.enqueue_send(parts) }
-      elsif (timeout = @options.write_timeout)
-        if Reactor.native_fiber_scheduler?
-          Async::Task.current.with_timeout(timeout, IO::TimeoutError) { @engine.enqueue_send(parts) }
-        else
-          Reactor.run(timeout:) { @engine.enqueue_send(parts) }
-        end
+      if timeout || @engine.on_io_thread?
+        Reactor.run(timeout:) { @engine.enqueue_send(parts) }
       else
         @engine.enqueue_send(parts)
       end
 
       self
+    rescue IO::TimeoutError
+      raise_timed_out("send", timeout)
     end
 
 
@@ -56,13 +55,23 @@ module OMQ
     end
 
 
-    # Waits until the socket is writable.
+    # Waits until a send wouldn't block on a full send queue. Like
+    # +zmq_poll+ with +ZMQ_POLLOUT+. Sockets that drop instead of
+    # blocking, such as PUB with the default +on_mute+ or ROUTER, are
+    # always writable. Also true once the socket is closed, as {#send}
+    # then raises at once.
     #
-    # @param timeout [Numeric, nil] timeout in seconds
-    # @return [true]
+    # @param timeout [Numeric, nil] timeout in seconds; nil waits forever
+    # @return [true, nil] nil if the queue stayed full for +timeout+
     #
     def wait_writable(timeout = @options.write_timeout)
-      true
+      if timeout || @engine.on_io_thread?
+        Reactor.run(timeout:) { @engine.wait_writable }
+      else
+        @engine.wait_writable
+      end
+    rescue IO::TimeoutError
+      nil
     end
 
 

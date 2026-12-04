@@ -23,9 +23,11 @@ module OMQ
       # @param parent [Async::Task, Async::Barrier] parent to spawn under
       # @param conn [Protocol::ZMTP::Connection]
       # @param options [Options]
+      # @param lifecycle [ConnectionLifecycle, nil] told why the
+      #   connection expired, for the :disconnected monitor event
       # @return [Async::Task, nil]
       #
-      def self.start(parent, conn, options)
+      def self.start(parent, conn, options, lifecycle: nil)
         # ZMTP 3.0 has no PING/PONG; a 3.0 peer would see a bad command.
         return if conn.respond_to?(:peer_minor) && conn.peer_minor.to_i < 1
 
@@ -35,7 +37,7 @@ module OMQ
         timeout  = interval unless timeout&.positive?
 
         conn.touch_heartbeat
-        heartbeat = new(conn, interval: interval, ttl: advertised_ttl(options), timeout: timeout)
+        heartbeat = new(conn, interval: interval, ttl: advertised_ttl(options), timeout: timeout, lifecycle: lifecycle)
 
         if interval
           heartbeat.spawn(parent)
@@ -63,9 +65,11 @@ module OMQ
       # @param interval [Numeric, nil] seconds between PINGs, nil = don't send
       # @param ttl [Numeric] TTL advertised in each PING
       # @param timeout [Numeric, nil] seconds a PING may stay unanswered
+      # @param lifecycle [ConnectionLifecycle, nil]
       #
-      def initialize(conn, interval:, ttl:, timeout:)
+      def initialize(conn, interval:, ttl:, timeout:, lifecycle: nil)
         @conn      = conn
+        @lifecycle = lifecycle
         @interval  = interval
         @ping      = Protocol::ZMTP::Codec::Command.ping(ttl: ttl)
         @timeout   = timeout
@@ -89,7 +93,8 @@ module OMQ
 
 
       # Runs until the connection expires (and is closed) or the task
-      # is stopped.
+      # is stopped. Records why it expired before closing it, so the
+      # :disconnected event doesn't report the closed stream instead.
       #
       # @return [void]
       #
@@ -97,9 +102,11 @@ module OMQ
         loop do
           sleep wake_in(Async::Clock.now)
 
-          now = Async::Clock.now
+          now   = Async::Clock.now
+          error = expiry(now)
 
-          if expired?(now)
+          if error
+            @lifecycle&.record_disconnect_reason(error)
             @conn.close
             break
           end
@@ -129,14 +136,20 @@ module OMQ
       end
 
 
-      def expired?(now)
+      # @return [IO::TimeoutError, nil] why the connection expired, if
+      #   it did
+      #
+      def expiry(now)
         # We stopped reading (full receive queue), not the peer.
-        return false if @conn.respond_to?(:reading_paused?) && @conn.reading_paused?
+        return if @conn.respond_to?(:reading_paused?) && @conn.reading_paused?
 
         deadline = ttl_deadline
-        return true if deadline && now >= deadline
 
-        pending_expired?(now)
+        if deadline && now >= deadline
+          IO::TimeoutError.new("heartbeat timed out: no traffic within the peer's TTL of #{@conn.peer_ttl.round(3)} s")
+        elsif pending_expired?(now)
+          IO::TimeoutError.new("heartbeat timed out: no traffic within #{@timeout.round(3)} s of a PING")
+        end
       end
 
 

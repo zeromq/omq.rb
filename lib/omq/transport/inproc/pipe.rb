@@ -67,6 +67,7 @@ module OMQ
           @direct_recv_queue     = nil
           @direct_recv_transform = nil
           @pending_direct        = nil
+          @pending_lock          = Mutex.new
         end
 
 
@@ -77,20 +78,24 @@ module OMQ
         # queue and a recv pump fiber.
         #
         # Drains any messages the peer buffered into +@pending_direct+
-        # before the queue was available.
+        # before the queue was available, under a lock: the peer may run
+        # in another thread, and its later messages must not overtake
+        # them.
         #
         # @param queue [Async::LimitedQueue]
         # @param transform [Proc, nil] optional per-message transform
         # @return [void]
         #
         def wire_direct_recv(queue, transform)
-          @direct_recv_transform = transform
-          @direct_recv_queue     = queue
+          @pending_lock.synchronize do
+            @direct_recv_transform = transform
 
-          return unless @pending_direct
+            @pending_direct&.each { |msg| deliver_direct(msg, queue) }
+            @pending_direct = nil
 
-          @pending_direct.each { |msg| deliver_direct(msg) }
-          @pending_direct = nil
+            # Last: the peer delivers without the lock once it is set.
+            @direct_recv_queue = queue
+          end
         end
 
 
@@ -120,7 +125,7 @@ module OMQ
           elsif @send_queue
             @send_queue.enqueue(parts)
           else
-            (@pending_direct ||= []) << parts
+            buffer_or_deliver(parts)
           end
         rescue Async::Queue::ClosedError, ClosedQueueError
           # The peer socket closed and with it the queue we write into.
@@ -234,9 +239,23 @@ module OMQ
         private
 
 
-        def deliver_direct(parts)
+        # Buffers +parts+ until the peer wires its receive queue, or
+        # delivers them if it did meanwhile.
+        #
+        def buffer_or_deliver(parts)
+          @pending_lock.synchronize do
+            if @direct_recv_queue
+              deliver_direct(parts)
+            else
+              (@pending_direct ||= []) << parts
+            end
+          end
+        end
+
+
+        def deliver_direct(parts, queue = @direct_recv_queue)
           transformed = apply_transform(parts)
-          @direct_recv_queue.enqueue(transformed) if transformed
+          queue.enqueue(transformed) if transformed
         end
 
 

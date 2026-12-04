@@ -108,6 +108,13 @@ module OMQ
       ZMQ_RECONNECT_IVL     = 18
       ZMQ_RECONNECT_IVL_MAX = 21
       ZMQ_CONFLATE     = 54
+      ZMQ_ROUTER_HANDOVER = 56
+      ZMQ_TCP_KEEPALIVE       = 34
+      ZMQ_TCP_KEEPALIVE_CNT   = 35
+      ZMQ_TCP_KEEPALIVE_IDLE  = 36
+      ZMQ_TCP_KEEPALIVE_INTVL = 37
+      ZMQ_XPUB_VERBOSE  = 40
+      ZMQ_XPUB_VERBOSER = 78
 
 
       # zmq_msg_t is 64 bytes on all platforms

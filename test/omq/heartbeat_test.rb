@@ -231,6 +231,74 @@ class OMQHeartbeatTest < Minitest::Spec
     end
 
 
+    describe "disconnect reasons" do
+      # Binds +pull+, connects a raw peer that never reads or writes
+      # after +setup+, and returns the :disconnected event's error.
+      def disconnect_error(pull)
+        events = Async::Queue.new
+        pull.monitor { |event| events << event if event.type == :disconnected }
+        port = pull.bind("tcp://127.0.0.1:0").port
+        raw  = raw_zmtp_peer(port, "PUSH")
+        yield raw if block_given?
+
+        events.dequeue.detail[:error]
+      ensure
+        raw&.close
+      end
+
+
+      it "says a heartbeat timed out, not that a stream closed" do
+        Async do
+          pull = OMQ::PULL.new.tap { |s| s.linger = 0 }
+          pull.heartbeat_interval = 0.02
+          pull.heartbeat_timeout  = 0.06
+
+          error = disconnect_error(pull)
+          assert_kind_of IO::TimeoutError, error
+          assert_match(/heartbeat timed out: no traffic within 0.06 s of a PING/, error.message)
+        ensure
+          pull&.close
+        end
+      end
+
+
+      it "says the peer's heartbeat TTL ran out" do
+        Async do
+          pull  = OMQ::PULL.new.tap { |s| s.linger = 0 }
+          error = disconnect_error(pull) do |raw|
+            raw.send_command(Protocol::ZMTP::Codec::Command.ping(ttl: 0.1))
+          end
+
+          assert_kind_of IO::TimeoutError, error
+          assert_match(/heartbeat timed out: no traffic within the peer's TTL of 0.1 s/, error.message)
+        ensure
+          pull&.close
+        end
+      end
+    end
+
+
+    it "says how long a handshake that stalled took" do
+      Async do
+        server = TCPServer.new("127.0.0.1", 0)
+        port   = server.addr[1]
+        events = Async::Queue.new
+
+        push = OMQ::PUSH.new(linger: 0)
+        push.monitor { |event| events << event if event.type == :handshake_failed }
+        push.connect("tcp://127.0.0.1:#{port}")
+
+        # Accepts, never sends a greeting.
+        error = events.dequeue.detail[:error]
+        assert_kind_of Async::TimeoutError, error
+        assert_match(/ZMTP handshake timed out after 0.5 s/, error.message)
+      ensure
+        push&.close
+        server&.close
+      end
+    end
+
+
     it "detects dead peer via heartbeat timeout" do
       Async do
         rep = OMQ::REP.new.tap { |s| s.linger = 0 }

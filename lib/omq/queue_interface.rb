@@ -17,6 +17,8 @@ module OMQ
     #
     def dequeue(timeout: @options.read_timeout)
       Reactor.run(timeout:, requeue_to: @engine) { @engine.dequeue_recv }
+    rescue IO::TimeoutError
+      raise_timed_out("receive", timeout)
     end
 
 

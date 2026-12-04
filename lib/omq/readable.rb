@@ -10,31 +10,40 @@ module OMQ
 
     # Receives the next message directly from the engine recv queue.
     #
-    # @return [Array<String>] message parts
-    # @raise [IO::TimeoutError] if read_timeout exceeded
+    # @param timeout [Numeric, nil] seconds for this call, nil waits
+    #   forever; 0 raises at once with nothing queued, like libzmq's
+    #   +ZMQ_DONTWAIT+
+    # @return [Array<String>, nil] message parts, or nil once the socket
+    #   is closed
+    # @raise [IO::TimeoutError] if +timeout+ exceeded
     #
-    def receive
-      if @engine.on_io_thread?
-        Reactor.run(timeout: @options.read_timeout, requeue_to: @engine) { @engine.dequeue_recv }
-      elsif (timeout = @options.read_timeout)
-        if Reactor.native_fiber_scheduler?
-          Async::Task.current.with_timeout(timeout, IO::TimeoutError) { @engine.dequeue_recv }
-        else
-          Reactor.run(timeout:) { @engine.dequeue_recv }
-        end
+    def receive(timeout: @options.read_timeout)
+      if timeout || @engine.on_io_thread?
+        Reactor.run(timeout:, requeue_to: @engine) { @engine.dequeue_recv }
       else
         @engine.dequeue_recv
       end
+    rescue IO::TimeoutError
+      raise_timed_out("receive", timeout)
     end
 
 
-    # Waits until the socket is readable.
+    # Waits until a message can be received, without receiving it: the
+    # next {#receive} returns it at once. Like +zmq_poll+ with
+    # +ZMQ_POLLIN+. Also true once the socket is closed, as {#receive}
+    # then returns +nil+ at once. See {OMQ.poll} for several sockets.
     #
-    # @param timeout [Numeric, nil] timeout in seconds
-    # @return [true]
+    # @param timeout [Numeric, nil] timeout in seconds; nil waits forever
+    # @return [true, nil] nil if nothing arrived within +timeout+
     #
     def wait_readable(timeout = @options.read_timeout)
-      true
+      if timeout || @engine.on_io_thread?
+        Reactor.run(timeout:) { @engine.wait_readable }
+      else
+        @engine.wait_readable
+      end
+    rescue IO::TimeoutError
+      nil
     end
   end
 end

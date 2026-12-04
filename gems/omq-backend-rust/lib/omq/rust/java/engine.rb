@@ -164,6 +164,8 @@ module OMQ
 
 
         def dequeue_recv
+          return @requeued.shift if @requeued && !@requeued.empty?
+
           ensure_materialized
           @recv_deadline = monotonic_time + @options.read_timeout.to_f if @options.read_timeout
 
@@ -179,6 +181,51 @@ module OMQ
           end
         ensure
           @recv_deadline = nil
+        end
+
+
+        # Hands back a message that {#wait_readable} took, or whose
+        # receiver gave up after it was dequeued. The next
+        # {#dequeue_recv} returns it.
+        #
+        def requeue_recv(msg)
+          (@requeued ||= []) << msg
+        end
+
+
+        # Waits until a message can be received, and keeps it for the
+        # next {#dequeue_recv}. Ignores +read_timeout+: the caller
+        # passes its own.
+        #
+        # @return [true]
+        #
+        def wait_readable
+          return true if @requeued && !@requeued.empty?
+
+          ensure_materialized
+
+          loop do
+            return true if @recv_sentinels.positive?
+
+            optional = with_java_errors { @native.tryReceive }
+
+            if optional.isPresent
+              requeue_recv(ruby_parts(optional.get))
+              return true
+            end
+
+            sleep recv_poll_seconds
+          end
+        end
+
+
+        # omq.rs takes sends without a readiness signal to wait on, so
+        # this doesn't wait.
+        #
+        # @return [true]
+        #
+        def wait_writable
+          true
         end
 
 

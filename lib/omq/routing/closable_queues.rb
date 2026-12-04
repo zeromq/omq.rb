@@ -23,6 +23,20 @@ module OMQ
         @conn_queues&.each_value(&:close)
       end
 
+
+      # Wakes every receive blocked on the receive queue with +nil+,
+      # leaving the queue open. A queue with a receive blocked on it is
+      # empty, so this doesn't block.
+      #
+      # @return [void]
+      #
+      def wake_receivers
+        queue = @recv_queue
+        return unless queue.respond_to?(:waiting_count)
+
+        queue.waiting_count.times { queue.enqueue(nil) }
+      end
+
     end
   end
 end

@@ -11,9 +11,10 @@ module OMQ
     # Sends a message, rejecting multipart messages.
     #
     # @param message [String, Array<String>] message to send (must be single-frame)
+    # @param timeout [Numeric, nil] see {Writable#send}
     # @raise [ArgumentError] if a multipart message is provided
     # @return [void]
-    def send(message)
+    def send(message, **)
       if message.is_a?(Array) && message.size > 1
         raise ArgumentError, "#{self.class} does not support multipart messages"
       end

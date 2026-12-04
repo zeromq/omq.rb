@@ -88,6 +88,15 @@ module OMQ
     end
 
 
+    # @param queue [Async::Queue, Async::LimitedQueue, DropQueue]
+    # @return [Boolean] whether +queue+ takes a message without blocking.
+    #   A DropQueue always does: it drops instead.
+    #
+    def self.room?(queue)
+      !(queue.respond_to?(:limited?) && queue.limited?)
+    end
+
+
     # Drains all available messages from +queue+ into +batch+ without
     # Blocks for the first message, then sweeps all immediately
     # available messages into +batch+ without blocking.

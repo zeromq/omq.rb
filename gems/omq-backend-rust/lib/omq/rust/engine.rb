@@ -116,6 +116,30 @@ module OMQ
       end
 
 
+      # Waits until a message can be received, and keeps it for the
+      # next {#dequeue_recv}.
+      #
+      # @return [true]
+      #
+      def wait_readable
+        return true if @requeued && !@requeued.empty?
+
+        msg = dequeue_recv
+        requeue_recv(msg) if msg
+        true
+      end
+
+
+      # omq.rs takes sends without a readiness signal to wait on, so
+      # this doesn't wait.
+      #
+      # @return [true]
+      #
+      def wait_writable
+        true
+      end
+
+
       def dequeue_recv_sentinel
         @recv_sentinels += 1
         @socket.wake_recv if @materialized

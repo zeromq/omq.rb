@@ -58,6 +58,11 @@ module OMQ
       attr_reader :on_io_thread
 
 
+      # @return [Thread, nil] the thread whose reactor runs the socket's
+      #   tasks
+      attr_reader :reactor_thread
+
+
       # @return [Async::Barrier] holds every socket-scoped task (connection
       #   supervisors, reconnect loops, heartbeat, monitor, accept loops).
       #   {Engine#stop} and {Engine#close} call +barrier.stop+ to cascade
@@ -76,6 +81,8 @@ module OMQ
         @reconnect_enabled = true
         @on_io_thread      = false
         @parent_task       = nil
+        @root_commands     = nil
+        @reactor_thread    = nil
         @barrier           = nil
       end
 
@@ -100,35 +107,47 @@ module OMQ
       end
 
 
+      # @return [Boolean] true once the task the socket's tasks run under
+      #   has finished, like the shared IO thread's reactor at exit.
+      #   Async can't spawn under it anymore.
+      def parent_finished?
+        @parent_task.is_a?(Async::Task) && @parent_task.finished?
+      end
+
+
       # Captures the socket's task tree root. Transitions `:new → :open`.
       #
       # When +parent+ is provided (any Async task/barrier/semaphore — any
       # object that responds to +#async+), it is used as the root; this is
       # the common Async idiom for letting callers place internal tasks
       # under a caller-managed parent so teardown can be coordinated with
-      # other work. Otherwise falls back to the current Async task or the
-      # shared Reactor root for non-Async callers.
+      # other work. Inside Async without +parent+, the root is a new
+      # transient task under the current one (see {#spawn_root_task}).
+      # Non-Async callers get the shared Reactor root.
       #
       # The socket-level {#barrier} is constructed with the captured root
       # as its parent so every task spawned via +barrier.async+ lives
       # under the caller's tree.
       #
       # @param parent [#async, nil] optional Async parent
-      # @param linger [Numeric, nil] used to register the Reactor linger slot
-      #   when falling back to the IO thread
+      # @param annotation [String, nil] annotation of a spawned root task
+      # @param on_reactor_stop [Proc, nil] called if the reactor stops the
+      #   spawned root task while the socket is still open
       # @return [Boolean] true on first-time capture, false if already captured
       #
-      def capture_parent_task(parent: nil, linger:)
+      def capture_parent_task(parent: nil, annotation: nil, on_reactor_stop: nil)
         return false if @parent_task
 
         if parent
-          @parent_task  = parent
-        elsif Async::Task.current?
-          @parent_task = Async::Task.current
+          @parent_task    = parent
+          @reactor_thread = Thread.current
+        elsif (task = Async::Task.current?)
+          @parent_task    = spawn_root_task(task, annotation, on_reactor_stop)
+          @reactor_thread = Thread.current
         else
-          @parent_task  = Reactor.root_task
-          @on_io_thread = true
-          Reactor.track_linger(linger)
+          @parent_task    = Reactor.root_task
+          @reactor_thread = Reactor.thread
+          @on_io_thread   = true
         end
 
         @barrier = Async::Barrier.new(parent: @parent_task)
@@ -150,9 +169,38 @@ module OMQ
       end
 
 
-      # Hard close from any alive state — used by {Engine#stop}'s crash
-      # path, which skips the linger drain. Goes `:open → :closed`
-      # directly when needed.
+      # Lets the root task {#capture_parent_task} spawned, if any, finish.
+      # It finishes normally instead of being stopped: stopping it would
+      # cancel children that are still finishing, like a connection
+      # lingering on close. Call after stopping the {#barrier}.
+      def release_root_task
+        commands, @root_commands = @root_commands, nil
+
+        commands&.push(:release)
+      end
+
+
+      # Runs +block+ in a task under the root task {#capture_parent_task}
+      # spawned, if any, without waiting. Takes no lock, so it works from
+      # any thread and from a finalizer.
+      #
+      # @return [Boolean] false without a spawned root task, or once it
+      #   finished
+      #
+      def post(&block)
+        commands = @root_commands
+        return false unless commands
+
+        commands.push(block)
+        true
+      rescue Async::Queue::ClosedError
+        false
+      end
+
+
+      # Hard close from any state but closed — used by {Engine#stop}'s
+      # crash path, which skips or cuts short the linger drain. Goes
+      # `:open → :closed` or `:closing → :closed` directly.
       def force_close!
         transition!(:closed)
       end
@@ -172,6 +220,37 @@ module OMQ
 
 
       private
+
+
+      # Spawns the task the socket's tasks run under. It lives until the
+      # socket closes, so the socket keeps working after the task that
+      # created it finishes: Async moves a finished task's children up to
+      # its parent, but raises when asked to spawn under it, and the
+      # socket spawns tasks for reconnects and new peers. Transient, like
+      # every socket task, so it doesn't keep the reactor running.
+      #
+      # It waits for commands on a thread-safe queue: blocks from {#post},
+      # each run in a task of its own, and +:release+ once the socket
+      # closed.
+      #
+      # @param task [Async::Task] the current task
+      # @param annotation [String, nil]
+      # @param on_reactor_stop [Proc, nil]
+      # @return [Async::Task]
+      #
+      def spawn_root_task(task, annotation, on_reactor_stop)
+        commands       = Async::Queue.new
+        @root_commands = commands
+
+        task.async(transient: true, annotation:) do |root|
+          while (command = commands.dequeue).is_a?(Proc)
+            root.async(annotation: "socket command", &command)
+          end
+        ensure
+          commands.close
+          on_reactor_stop&.call if alive?
+        end
+      end
 
 
       def transition!(new_state)

@@ -167,7 +167,9 @@ subscriptions — pass `subscribe:` to filter by prefix, or call
 `#subscribe` later.
 
 Late-joining subscribers miss earlier messages — this is by design,
-like tuning into a radio station. If you need catch-up, layer a
+like tuning into a radio station. That includes messages sent before
+the subscription reached the publisher: wait for `pub.subscriber_joined`
+if the first message matters. If you need catch-up, layer a
 snapshot mechanism on top (see Clone pattern below).
 
 PUB never blocks; if a subscriber is slow, messages are dropped once the
@@ -293,6 +295,13 @@ the first frame — ROUTER strips it and delivers to that peer.
 Messages to unknown identities are **silently dropped** by default.
 ROUTER is the workhorse of every broker pattern.
 
+A peer that asks for an identity another peer holds takes it over, and
+the older peer is dropped, like libzmq with `ZMQ_ROUTER_HANDOVER`. A
+worker that reconnects before its old connection was found dead gets
+its identity back at once. Two live peers with the same identity keep
+taking it from each other at every redial. Under CURVE, a peer with
+another key than the holder's is refused instead.
+
 ```ruby
 router = OMQ::ROUTER.bind('tcp://*:5559')
 
@@ -351,6 +360,10 @@ Async do |task|
 end
 ```
 
+`OMQ.proxy(frontend, backend)` does the same, like `zmq_proxy`: it forwards
+each way until either socket closes, and takes `capture:` for a socket that
+gets a copy of every message.
+
 → see the broker test in [`examples/zguide/01_req_rep.rb`](examples/zguide/01_req_rep.rb)
 
 ### The envelope through a ROUTER chain
@@ -388,7 +401,10 @@ return path peels off one identity.
 Like PUB/SUB but subscription events are exposed as data frames
 (`\x01topic` to subscribe, `\x00topic` to unsubscribe). This lets you
 build subscription-forwarding proxies — essential for multi-hop pub-sub
-topologies.
+topologies. Like libzmq, XPUB reports only a topic's first subscribe and
+last cancel across its subscribers, which is what a proxy forwards
+upstream. Set `xpub_verbose` for every subscribe, `xpub_verboser` for
+every cancel too.
 
 ```ruby
 Async do |task|
@@ -412,6 +428,8 @@ Async do |task|
   end
 end
 ```
+
+`OMQ.proxy(xsub, xpub)` does the same.
 
 → see [`examples/zguide/02_pub_sub.rb`](examples/zguide/02_pub_sub.rb)
 
@@ -511,7 +529,7 @@ connect so the same endpoint string works on both sides.
 |-----------------------|----------------------------------------|-------------------|
 | `tcp://*:PORT`        | dual-stack wildcard (`0.0.0.0` + `::`) | loopback host     |
 | `tcp://:PORT`         | loopback host                          | loopback host     |
-| `tcp://localhost:PORT`| loopback host                          | loopback host     |
+| `tcp://localhost:PORT`| every address it resolves to (`127.0.0.1` + `::1`) | resolver + Happy Eyeballs |
 | `tcp://127.0.0.1:PORT`| pass-through (IPv4 only)               | pass-through      |
 | `tcp://[::1]:PORT`    | pass-through (IPv6 only)               | pass-through      |
 | `tcp://0.0.0.0:PORT`  | pass-through (IPv4 wildcard only)      | pass-through      |
@@ -532,6 +550,16 @@ families.
 Explicit addresses (`0.0.0.0`, `::`, `127.0.0.1`, `::1`) pass through
 unchanged — use them when you want to opt out of dual-stack and bind
 exactly one family.
+
+**`localhost`** binds every address it resolves to, so a peer reaches it
+whichever one its resolver picks: libzmq, with IPv6 off by default, dials
+`127.0.0.1`.
+
+A TCP endpoint needs a port: `0` or `*` picks a free one on bind, and a
+connect needs a real one. Host names resolve when dialing, like libzmq:
+a name that doesn't resolve yet is retried with the reconnect interval
+(the monitor reports `:connect_retried`), so `#connect` doesn't raise
+for it.
 
 ---
 
@@ -586,15 +614,29 @@ Key options:
 |--------------------|---------|------------------------------------------------|
 | `send_timeout`     | `nil`   | Send timeout in seconds. `nil` = block forever  |
 | `recv_timeout`     | `nil`   | Receive timeout in seconds. `nil` = block forever |
-| `linger`           | `0`     | Wait on close. `nil` = forever, `0` = drop      |
-| `identity`         | auto    | Socket identity for ROUTER addressing            |
+| `linger`           | forever | Time to send what is queued after close (`Float::INFINITY`). `0` = drop |
+| `identity`         | `""`    | Socket identity for ROUTER addressing (`""` = ROUTER picks one) |
 | `send_hwm`         | 1000    | Send high-water mark (messages)                  |
 | `recv_hwm`         | 1000    | Receive high-water mark (messages)               |
-| `reconnect_interval` | 0.1  | Reconnect interval in seconds. `nil` = disabled  |
+| `reconnect_interval` | 0.1  | Seconds between reconnects. A Range `min..max` backs off |
 | `max_message_size` | `nil`   | Max inbound message size. `nil` = unlimited      |
+| `tcp_keepalive`    | `nil`   | SO_KEEPALIVE on TCP connections. `nil` = OS default |
 
 Timeouts raise `IO::TimeoutError` — standard Ruby IO exceptions. The
 `read_timeout` / `write_timeout` aliases match Ruby's IO interface.
+
+Setters raise `ArgumentError` for values out of range. libzmq's `-1` is
+taken where libzmq means "no limit" by it: forever for `linger` and the
+timeouts, unlimited for `max_message_size`, the OS default for `sndbuf`,
+`rcvbuf`, `tcp_keepalive` and its options. A `heartbeat_interval` of 0 turns heartbeats off, also as
+in libzmq. An identity holds at most 255 bytes.
+
+With `tcp_keepalive = true`, the kernel probes an idle TCP connection
+and drops it once the peer stops answering. `tcp_keepalive_idle`,
+`tcp_keepalive_interval` (seconds) and `tcp_keepalive_count` tune the
+probes, and apply only while `tcp_keepalive` is true, like libzmq's
+`ZMQ_TCP_KEEPALIVE_*`. ZMTP heartbeats (`heartbeat_interval`) do the same
+end to end, also across proxies.
 
 ---
 
@@ -681,7 +723,10 @@ simple to sophisticated:
 
 REQ client sets a receive timeout. No reply? Close the socket, open a
 new one, retry. Give up after N attempts. You must recreate the socket
-because REQ's lockstep state machine is stuck after a missed recv.
+because REQ's lockstep state machine is stuck after a missed recv. Set
+`linger` to 0: with the default, a request no server took stays queued
+after `#close`, for a server that comes later, and keeps the reactor or
+the process exit waiting.
 
 ```ruby
 MAX_RETRIES = 3
@@ -690,12 +735,14 @@ def lazy_pirate_request(endpoint, request)
   MAX_RETRIES.times do |attempt|
     req = OMQ::REQ.connect(endpoint)
     req.recv_timeout = 2.5
+    req.linger       = 0
 
     req << request
     begin
       return req.receive.first
     rescue IO::TimeoutError
       puts "attempt #{attempt + 1} timed out"
+    ensure
       req.close
     end
   end
@@ -868,7 +915,7 @@ pub.bind('ipc://@my-pub')        # multiple endpoints
 
 uri.port                         # => 5556
 uri.to_s                         # => "tcp://*:5556"
-pub.close                        # or let GC handle it
+pub.close                        # GC closes too, but only some time later
 ```
 
 ### Sending and receiving
@@ -883,6 +930,25 @@ msg.first              # first frame
 
 socket.__send__(:some_method)  # for Object#send metaprogramming
 ```
+
+### Waiting on several sockets
+
+With Async, give each socket a task. Code ported from `zmq_poll` can wait
+instead, without receiving:
+
+```ruby
+socket.wait_readable(1)   # => true once a message is queued, nil after 1 s
+socket.wait_writable(1)   # => true once a send won't block on a full queue
+
+OMQ.poll(tasks, weather, timeout: 1).each do |socket|
+  handle(socket.receive)  # the message poll saw, at once
+end
+```
+
+`OMQ.poll` returns the sockets with a message queued, or `[]` after the
+timeout. `wait_readable` and `wait_writable` also return `true` once the
+socket is closed, as `#receive` then returns `nil` and `#send` raises at
+once, so `OMQ.poll` returns a closed socket too.
 
 ### Socket types and their mixins
 
@@ -909,9 +975,10 @@ at the Ruby level.
 
 ### 1. Wrong REQ/REP ordering
 
-REQ requires send-then-receive. Calling `#receive` on a fresh REQ hangs
-forever. If the server crashes mid-request, the REQ is stuck — destroy
-it and create a new one (Lazy Pirate).
+REQ requires send-then-receive. Calling `#receive` on a fresh REQ raises
+`OMQ::StateError`. If the server crashes mid-request, the REQ waits for a reply
+that never comes: set `recv_timeout`, then close it with `linger: 0` and
+create a new one (Lazy Pirate).
 
 ### 2. Not setting timeouts
 
@@ -926,7 +993,7 @@ messages can be lost. Synchronize with REQ/REP or add a small sleep.
 ### 4. Sending to an unconnected ROUTER
 
 Messages to unknown identities vanish silently. Set
-`router_mandatory = true` for errors instead.
+`router_mandatory = true` to raise `OMQ::UnroutableError` instead.
 
 ### 5. Wrong envelope format
 
@@ -982,8 +1049,13 @@ Peer-to-peer               ROUTER ──▶ ROUTER  (hard mode)
 
 1. **Start with the simplest pattern that works.** REQ/REP is fine
    until it isn't.
-2. **`linger` defaults to 0** — sockets close instantly. Override with
-   `linger:` kwarg or `sock.linger =` only when you need delivery guarantees.
+2. **`linger` defaults to forever**, like libzmq: `#close` returns at once,
+   and queued messages go out in the background until sent. The reactor
+   waits for them: a top-level `Async` block doesn't return, and neither
+   does process exit, though only for `OMQ::Engine.exit_linger` (5 s) more
+   once the block or the program ended. A peer that is gone or stops reading
+   holds them up. Set `linger:` to a few seconds, or 0 to drop queued
+   messages on close.
 3. **PUB/SUB filtering is prefix-based.** `""` = everything.
 4. **Connect from the ephemeral side.** Stable address binds.
 5. **Heartbeat everything** in production.

@@ -52,6 +52,7 @@ describe 'Lazy Pirate' do
         loop do
           req = OMQ::REQ.connect(endpoint)
           req.recv_timeout = 0.3
+          req.linger       = 0
 
           req << "request-#{seq}"
           begin

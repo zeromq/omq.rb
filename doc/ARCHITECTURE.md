@@ -50,12 +50,18 @@ queues.
 ## Task tree
 
 A new socket spawns nothing. The first `#bind` or `#connect` captures the
-parent (the current task, the `Reactor` root, or the `parent:` kwarg: any
-object with `#async`) and creates the socket barrier under it.
+parent and creates the socket barrier under it. The parent is the `parent:`
+kwarg (any object with `#async`), the `Reactor` root outside Async, or else
+a new socket task: a transient child of the current task that lives until
+the socket closes. The task that made the socket may finish first, but Async
+can't spawn under a finished task, and the socket spawns tasks for
+reconnects and new peers. If the reactor stops the socket task, the socket
+stops and reads as closed.
 
 ```
-parent task
+parent                        socket task, Reactor root or parent:
 +-- socket barrier            SocketLifecycle#barrier
+OLD
     |-- accept loops          one per listener
     |-- mechanism maintenance
     |-- conn tasks            accepted connections: handshake, wait until done
@@ -77,8 +83,8 @@ parent task
   stop the barrier without cancelling itself.
 - The reaper reads from write-only connections, so a dead peer is noticed
   before the next send.
-- All tasks are transient. During linger, `#close` blocks in the caller's
-  fiber, which keeps the reactor alive.
+- All tasks are transient but the linger task `#close` spawns, which keeps
+  the reactor alive while queued messages go out.
 
 ## Connection lifecycle
 
@@ -100,14 +106,20 @@ keeps running.
 
 Work-stealing sockets (PUSH, SCATTER, DEALER, REQ, PAIR, CLIENT, CHANNEL)
 have one send queue per socket, bounded by `send_hwm`. Every connection's
-send pump races to drain it. A slow peer's pump blocks on its own flush
-while the others keep draining. Messages queued before any peer connects
-wait in the same queue.
+send pump races to drain it, taking at most its share of what is queued,
+split with the pumps waiting for work. A burst is dealt evenly, like
+libzmq's round-robin. A slow peer's pump blocks on its own flush while the
+others keep draining. Messages queued before any peer connects wait in the
+same queue.
 
-Fan-out (PUB, XPUB, RADIO) and identity routing (ROUTER, SERVER, PEER) have
-one bounded queue per connection. Fan-out filters by subscription in the
-pump, and drops for a mute subscriber by default (`on_mute`). ROUTER drops
-for a full peer unless `router_mandatory`.
+PUB, XPUB and identity routing (ROUTER, SERVER, PEER) have one bounded queue
+per connection. PUB and XPUB queue a message only for peers subscribed to its
+topic, so `send_hwm` counts only what a subscriber asked for, and drop for a
+mute subscriber by default (`on_mute`). Before dropping, a full queue yields
+for up to two reactor turns so its send pump can drain, as libzmq's IO thread
+does in parallel; once that frees nothing, it drops without yielding until the
+pump dequeues again. RADIO has one send queue and filters by group in its
+pump. ROUTER drops for a full peer unless `router_mandatory`.
 
 For identity routing, a dialed endpoint keeps its queue and routing id across
 reconnects, like a libzmq pipe. Sends to a dialed peer that is down wait for
@@ -139,20 +151,36 @@ Received parts are frozen binary strings.
 
 ## Close and linger
 
-`#close`:
+`#close` returns at once, like libzmq's `zmq_close`:
 
-1. Stops listeners if any peer is connected.
-2. Drains send queues for up to `linger` (default forever, like libzmq). With
-   no peer yet, listeners stay open so a late peer still gets the queue.
+1. Marks the socket closed: `#send` raises `OMQ::SocketClosedError`, and
+   `#receive` returns nil, blocked ones too. Stops listeners if any peer is
+   connected.
+2. With messages queued and a `linger` above 0, a linger task drains the send
+   queues for up to `linger` (default forever, like libzmq). Dialers keep
+   redialing, and with no peer yet, listeners stay open, so a late peer still
+   gets the queue. The linger task isn't transient, so the reactor waits for
+   it. Once the reactor exits (the IO thread at process exit, or the Async
+   block that closed the socket returned), an infinite linger lasts
+   `OMQ::Engine.exit_linger` (5 s) more.
 3. Stops listeners and the socket barrier. A TCP or IPC connection then
    shuts down its write side and reads until the peer closes too, for the
    rest of the linger (10 s without a limit): bytes the peer sends to a
-   closed socket would reset it and discard unsent output.
-4. Closes routing queues: blocked and later `#receive` calls return nil,
-   `#send` raises `OMQ::SocketClosedError`.
+   closed socket would reset it and discard unsent output. A send blocked
+   on a peer that stopped reading ends then too: the socket is shut down
+   under it.
+4. Closes routing queues: senders blocked at HWM raise
+   `OMQ::SocketClosedError`.
 5. Emits `:closed` and closes the monitor queue.
 
-`#stop` does the same without the drain.
+`#stop` does the same without the drain, and cuts a running one short. At
+exit, the IO thread closes the sockets still open like `#close`, so what
+they queued still goes out.
+
+A socket garbage collected while open is closed the same way. Its finalizer
+holds only the engine (nothing the engine refers to may refer to the
+socket) and asks the socket's reactor to close it without waiting: a job
+posted to the IO thread, or a command to the socket task in Async.
 
 ## Reconnect
 
@@ -219,9 +247,9 @@ contract behind the same `Socket` API.
 - **Per-socket send HWM.** libzmq bounds each pipe, so `send_hwm` 1000 with
   10 peers buffers 10 000 messages, and strict round-robin queues message
   N+1 behind a slow worker. OMQ's work-stealing queue means `send_hwm`
-  messages total, and a stuck peer only parks its own pump. Under tight
-  bursts one pump can take a whole batch, so distribution isn't strict
-  round-robin.
+  messages total, and a stuck peer only parks its own pump. A burst is
+  dealt evenly among idle peers, but under load a peer whose flush blocks
+  takes less, so distribution isn't strict round-robin.
 - **No readiness FD.** libzmq's `ZMQ_FD` is edge-triggered and can miss
   wakes. OMQ's `#receive` blocks on a queue of fully decoded messages.
 - **REQ after peer loss.** REQ accepts a new request once the peer holding

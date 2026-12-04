@@ -59,9 +59,9 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
           [:heartbeat_interval, -0.1],
           [:heartbeat_ttl, -0.1],
           [:heartbeat_timeout, -0.1],
-          [:max_message_size, -1],
-          [:sndbuf, -1],
-          [:rcvbuf, -1],
+          [:max_message_size, -2],
+          [:sndbuf, -2],
+          [:rcvbuf, -2],
         ]
 
         invalid_cases.each do |name, value|
@@ -115,6 +115,28 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
         $VERBOSE = nil
         IO.define_singleton_method(:select, original_select) if original_select
         $VERBOSE = verbose
+      end
+
+
+      it "waits for a message with wait_readable and leaves it for receive" do
+        run_backend do
+          pull = OMQ::PULL.new(backend: BACKEND)
+          port = bind_port(pull)
+          push = OMQ::PUSH.new(backend: BACKEND)
+          push.connect("tcp://127.0.0.1:#{port}")
+
+          assert_nil pull.wait_readable(0.05)
+          assert_equal true, push.wait_writable(0)
+
+          push << "a"
+          push << "b"
+          assert_equal true, pull.wait_readable(1)
+          assert_equal ["a"], pull.receive
+          assert_equal ["b"], pull.receive
+        ensure
+          push&.close
+          pull&.close
+        end
       end
 
 

@@ -248,6 +248,12 @@ module OMQ
       end
 
 
+      # @return [Boolean] true once {#close} has started
+      def closed?
+        @closed
+      end
+
+
       # Captures the current Async task as the parent for I/O scheduling.
       # +parent:+ is accepted for API compatibility with the pure-Ruby
       # engine but has no effect: the libzmq backend runs its own I/O
@@ -289,10 +295,45 @@ module OMQ
       # @return [Array<String>] multipart message
       def dequeue_recv
         raise_if_dead!
+        return @requeued.shift if @requeued && !@requeued.empty?
+
         ensure_io_thread
         msg = wait_for_message
         raise_if_dead! if msg.nil?
         msg
+      end
+
+
+      # Hands back a message whose cross-thread receiver gave up after it
+      # was dequeued (see {OMQ::Reactor.run}), or that {#wait_readable}
+      # took. The next {#dequeue_recv} returns it.
+      #
+      def requeue_recv(msg)
+        (@requeued ||= []) << msg
+      end
+
+
+      # Waits until a message can be received, and keeps it for the
+      # next {#dequeue_recv}.
+      #
+      # @return [true]
+      #
+      def wait_readable
+        return true if @requeued && !@requeued.empty?
+
+        msg = dequeue_recv
+        requeue_recv(msg) if msg
+        true
+      end
+
+
+      # Sends go to the I/O thread on an unbounded queue, so they never
+      # block.
+      #
+      # @return [true]
+      #
+      def wait_writable
+        true
       end
 
 
@@ -461,6 +502,9 @@ module OMQ
         when :set_identity
           set_bytes_option(L::ZMQ_IDENTITY, args[0])
           result&.push(nil)
+        when :set_int_option
+          set_int_option(args[0], args[1])
+          result&.push(nil)
         when :subscribe
           set_bytes_option(L::ZMQ_SUBSCRIBE, args[0])
           result&.push(nil)
@@ -628,6 +672,30 @@ module OMQ
         if id && !id.empty?
           send_cmd(:set_identity, id)
         end
+
+        sync_late_options
+      end
+
+
+      # Re-syncs options the user may set after construction, when the
+      # socket binds or connects.
+      #
+      def sync_late_options
+        send_cmd(:set_int_option, L::ZMQ_XPUB_VERBOSE, 1) if @options.xpub_verbose
+        send_cmd(:set_int_option, L::ZMQ_XPUB_VERBOSER, 1) if @options.xpub_verboser
+
+        keepalive = @options.tcp_keepalive
+        return if keepalive.nil?
+
+        send_cmd(:set_int_option, L::ZMQ_TCP_KEEPALIVE, keepalive ? 1 : 0)
+
+        {
+          L::ZMQ_TCP_KEEPALIVE_IDLE  => @options.tcp_keepalive_idle,
+          L::ZMQ_TCP_KEEPALIVE_INTVL => @options.tcp_keepalive_interval,
+          L::ZMQ_TCP_KEEPALIVE_CNT   => @options.tcp_keepalive_count,
+        }.each do |option, value|
+          send_cmd(:set_int_option, option, value) if value
+        end
       end
 
 
@@ -656,6 +724,9 @@ module OMQ
         end
 
         set_int_option(L::ZMQ_ROUTER_MANDATORY, 1) if @options.router_mandatory
+
+        # A newer peer takes over an identity, as in the Ruby engine.
+        set_int_option(L::ZMQ_ROUTER_HANDOVER, 1) if @socket_type == :ROUTER
       end
 
 
@@ -676,6 +747,15 @@ module OMQ
       def set_bytes_option(opt, value)
         buf = ::FFI::MemoryPointer.from_string(value)
         L.zmq_setsockopt(@zmq_socket, opt, buf, value.bytesize)
+      end
+
+
+      def get_int_option(opt)
+        buf = ::FFI::MemoryPointer.new(:int)
+        len = ::FFI::MemoryPointer.new(:size_t)
+        len.write(:size_t, ::FFI.type_size(:int))
+        L.check!(L.zmq_getsockopt(@zmq_socket, opt, buf, len), "zmq_getsockopt")
+        buf.read_int
       end
 
 

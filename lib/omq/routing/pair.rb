@@ -90,6 +90,14 @@ module OMQ
       end
 
 
+      # @return [Boolean] whether a send wouldn't block on the full send
+      #   queue
+      #
+      def send_room?
+        Routing.room?(@send_queue)
+      end
+
+
       private
 
 

@@ -45,6 +45,28 @@ class OMQBackendLibzmqLibzmqTest < Minitest::Spec
       end
     end
 
+    it "waits for a message with wait_readable and leaves it for receive" do
+      Async do
+        pull = OMQ::PULL.new(backend: :libzmq)
+        port = pull.bind("tcp://127.0.0.1:0").port
+        push = OMQ::PUSH.new(backend: :libzmq)
+        push.connect("tcp://127.0.0.1:#{port}")
+
+        assert_nil pull.wait_readable(0.05)
+        assert_equal true, push.wait_writable(0)
+
+        push << "a"
+        push << "b"
+        assert_equal true, pull.wait_readable(1)
+        assert_equal ["a"], pull.receive
+        assert_equal ["b"], pull.receive
+      ensure
+        push&.close
+        pull&.close
+      end
+    end
+
+
     it "REQ/REP over TCP" do
       Async do
         rep = OMQ::REP.new(backend: :libzmq)
@@ -105,6 +127,69 @@ class OMQBackendLibzmqLibzmqTest < Minitest::Spec
         pub&.close
       end
     end
+
+    it "passes xpub_verbose to libzmq" do
+      Async do
+        xpub = OMQ::XPUB.new(backend: :libzmq)
+        xpub.xpub_verbose = true
+        port = xpub.bind("tcp://127.0.0.1:0").port
+
+        subs = 2.times.map { OMQ::SUB.connect("tcp://127.0.0.1:#{port}", subscribe: "news.") }
+        assert_equal [["\x01news.".b]] * 2, 2.times.map { xpub.receive }
+      ensure
+        subs&.each(&:close)
+        xpub&.close
+      end
+    end
+
+
+    it "hands a ROUTER identity over to a newer peer" do
+      Async do
+        router = OMQ::ROUTER.new(backend: :libzmq, linger: 0)
+        port   = router.bind("tcp://127.0.0.1:0").port
+
+        old_peer = OMQ::DEALER.new(linger: 0)
+        old_peer.identity           = "worker"
+        old_peer.reconnect_interval = 60
+        old_peer.connect("tcp://127.0.0.1:#{port}")
+        old_peer << "from old"
+        assert_equal ["worker", "from old"], router.receive
+
+        new_peer = OMQ::DEALER.new(linger: 0)
+        new_peer.identity = "worker"
+        new_peer.connect("tcp://127.0.0.1:#{port}")
+        new_peer << "from new"
+        assert_equal ["worker", "from new"], router.receive
+
+        router << ["worker", "reply"]
+        assert_equal ["reply"], new_peer.receive
+      ensure
+        old_peer&.close
+        new_peer&.close
+        router&.close
+      end
+    end
+
+
+    it "passes the TCP keepalive options to libzmq" do
+      Async do
+        push = OMQ::PUSH.new(backend: :libzmq, linger: 0)
+        push.tcp_keepalive          = true
+        push.tcp_keepalive_idle     = 30
+        push.tcp_keepalive_interval = 5
+        push.tcp_keepalive_count    = 3
+        push.connect("tcp://127.0.0.1:1")
+
+        native = OMQ::Backend::Libzmq::Native
+        got    = [native::ZMQ_TCP_KEEPALIVE, native::ZMQ_TCP_KEEPALIVE_IDLE, native::ZMQ_TCP_KEEPALIVE_INTVL, native::ZMQ_TCP_KEEPALIVE_CNT].map do |option|
+          push.engine.__send__(:get_int_option, option)
+        end
+        assert_equal [1, 30, 5, 3], got
+      ensure
+        push&.close
+      end
+    end
+
 
     it "PUB/SUB subscribe to everything" do
       Async do

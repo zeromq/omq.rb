@@ -2,8 +2,46 @@
 
 ## [Unreleased]
 
+### Added
+
+- `tcp_keepalive`, `tcp_keepalive_idle`, `tcp_keepalive_interval` and
+  `tcp_keepalive_count` options, like libzmq's `ZMQ_TCP_KEEPALIVE*`. They
+  apply to dialed and accepted TCP connections, also those of
+  `zstd+tcp://` and `lz4+tcp://`.
+- `xpub_verbose` and `xpub_verboser` options, like libzmq's
+  `ZMQ_XPUB_VERBOSE` and `ZMQ_XPUB_VERBOSER`: XPUB reports every subscribe,
+  and with `xpub_verboser` every cancel too.
+- `Socket#last_endpoint` returns what the last `#bind` or `#connect`
+  returned, like libzmq's `ZMQ_LAST_ENDPOINT`, so a socket made with
+  `.bind("tcp://127.0.0.1:0")` can tell its port.
+- `#receive(timeout:)` and `#send(message, timeout:)` take a timeout for
+  one call, overriding `read_timeout`/`write_timeout`. `timeout: 0` is
+  libzmq's `ZMQ_DONTWAIT`.
+- `OMQ.poll(*sockets, timeout:)` waits until at least one socket has a
+  message to receive and returns those that do, like `zmq_poll` with
+  `ZMQ_POLLIN`. The messages stay queued for `#receive`.
+- `OMQ.proxy(frontend, backend, capture: nil)` forwards messages each way
+  a socket can receive and the other send, like `zmq_proxy`, until one
+  of them closes.
+
 ### Changed
 
+- A ROUTER peer that asks for an identity another peer holds takes it
+  over, and the older peer is dropped, like libzmq with
+  `ZMQ_ROUTER_HANDOVER` and like omq.rs. The newer peer took the identity
+  for sends, but the older one stayed connected and its messages still
+  arrived under that identity. Under CURVE, a peer with another key than
+  the holder's is refused.
+- XPUB reports a topic's subscribe only when its first subscriber asks for
+  it, and its cancel only when its last subscriber cancels or leaves, like
+  libzmq. It reported every one, so a proxy forwarded duplicates upstream.
+- REQ and REP raise `OMQ::StateError` for an operation out of order, and a
+  ROUTER with `router_mandatory` raises `OMQ::UnroutableError` for an
+  unknown identity, like libzmq's `EFSM` and `EHOSTUNREACH`. Both raised
+  Ruby's `::SocketError`, which is also what DNS failures raise.
+- `#send` on a socket that can't send, such as PULL, raises `NoMethodError`
+  saying so. It ran `Object#send`, which called a method named after the
+  message.
 - `#send` leaves the caller's strings and Array untouched. Parts that aren't
   frozen `BINARY` Strings are queued as frozen `String#b` copies, which share
   the bytes copy-on-write. Chilled strings (`Symbol#to_s`, string literals)
@@ -11,6 +49,109 @@
   neither raises `FrozenError` nor changes the queued message.
 - RADIO `#publish` and SERVER/PEER `#send_to` queue frozen `BINARY` parts like
   `#send` instead of the caller's objects.
+- `#close` returns at once, like libzmq's `zmq_close`. Queued messages go out
+  in the background for up to `linger`, while dialers keep redialing. The
+  reactor waits for that, but once it exits (the IO thread at process exit,
+  or the Async block that closed the socket) an infinite linger lasts
+  `OMQ::Engine.exit_linger` (default 5 s) more. `#closed?` is true at once,
+  receives blocked at that point return `nil`, and `#stop` cuts the linger
+  short.
+- At exit, the IO thread closes the sockets still open, so what they queued
+  goes out within the same limits. It stopped them, dropping it.
+- Option setters raise `ArgumentError` for values out of range, such as a
+  negative HWM or timeout, a wrong type, an identity over 255 bytes or an
+  unknown `on_mute`. They take libzmq's `-1` where libzmq means "no limit"
+  by it: forever for `linger` and the timeouts, unlimited for
+  `max_message_size`, the OS default for `sndbuf` and `rcvbuf`, and the
+  interval for `heartbeat_timeout`. A `heartbeat_interval` or
+  `heartbeat_ttl` of 0 turns it off. Before, `recv_timeout = -1` timed out
+  at once, and other values failed later or not at all.
+- A TCP endpoint needs a port, up to 65535, and a connect one other than 0.
+  `bind("tcp://host")` took a free port and `connect("tcp://host")`
+  dialed nothing, without an error.
+- `#connect` no longer resolves the host. Dialing does, and retries a name
+  that doesn't resolve, like libzmq. `#connect` raised
+  `Socket::ResolutionError` for it.
+- `tcp://localhost` binds every address localhost resolves to, `127.0.0.1`
+  and `::1`, and a connect to it goes through the resolver. It meant only
+  `::1` on hosts with IPv6, so peers that resolve localhost to
+  `127.0.0.1`, like libzmq with IPv6 off, were refused.
+- A socket garbage collected while open is closed, in its own reactor, as
+  `#close` would. It stayed open, with its connections and tasks, until
+  its reactor or the process exited. A socket made with an explicit
+  `parent:` is left to that parent.
+
+### Fixed
+
+- A timed out `#receive`, `#dequeue` or `#send` raises `IO::TimeoutError`
+  saying which and after how long, such as "PULL receive timed out after
+  0.5 s", instead of "execution expired".
+- The `:disconnected` monitor event says why: a heartbeat that timed out
+  reports `IO::TimeoutError` "heartbeat timed out: no traffic within 0.3 s
+  of a PING" (or within the peer's TTL), not the `IOError` "stream closed
+  in another thread" its own close caused. A stalled handshake reports
+  "ZMTP handshake timed out after 0.5 s", not "execution expired", and
+  the `:disconnected` event after a failed handshake carries its error.
+- `#wait_readable(timeout)` waits until a message can be received, without
+  receiving it, and returns `nil` after the timeout. `#wait_writable` waits
+  while the send queue is full. Both returned `true` at once, so a poll
+  loop built on them spun or blocked in `#receive`. The libzmq and Rust
+  backends wait for readable too; their sends never block.
+- A PUB or XPUB send loop in Async that never yields no longer drops all
+  past `send_hwm` while the subscriber keeps up. A full queue drops only
+  after its send pump had two reactor turns to drain it, as libzmq's IO
+  thread drains in parallel. A subscriber that stopped reading still costs
+  the publisher no wait. The same holds for receive queues with a drop
+  `on_mute`.
+- PUSH, SCATTER, DEALER, REQ, CLIENT and CHANNEL deal a burst evenly among
+  idle peers, like libzmq's round-robin. The first send pump to wake took
+  up to 256 queued messages, so 100 tasks sent at once to 4 workers all
+  went to one of them.
+- PUB and XPUB count only messages a subscriber asked for against its
+  `send_hwm`, like libzmq. They queued every message for every peer and
+  filtered when sending, so a burst of other topics filled the queue and
+  the messages a subscriber wanted were dropped. A message sent before a
+  peer's SUBSCRIBE arrived now goes to no one, as in libzmq.
+- A socket made inside Async keeps working after the task that made it
+  finishes, such as a short-lived task, a request handler or a nested `Sync`
+  block. Its tasks now run under a transient socket task that lives until
+  the socket closes. Before, its next reconnect or accepted peer raised
+  `SocketDeadError` ("Cannot create child task within a task that has
+  finished execution").
+- A socket whose Async reactor exits is closed: `#receive` returns `nil` and
+  `#send` raises `SocketClosedError`. It stayed open, and `#receive` blocked
+  forever.
+- `#receive` and `#send` with `recv_timeout` or `send_timeout` work from a
+  thread outside the socket's reactor. They raised `RuntimeError: No async
+  task available!`.
+- `#close` works in a signal trap handler (`trap("INT") { socket.close }`).
+  It raised `ThreadError: can't be called from trap context`.
+- At exit, a thread woken from `#receive` can `#close` its socket, and a
+  `#close` after the IO thread stopped returns at once. The first raised
+  `SocketClosedError`, and the second started a new IO thread and waited out
+  the linger.
+- At exit, the IO thread waits for lingering sockets no longer than their
+  linger, an infinite one counting as `OMQ::Engine.exit_linger`. With the
+  default linger, a socket whose send was blocked on a peer that stopped
+  reading, such as a PUB with a stuck subscriber, kept the process from
+  exiting, even on `SIGTERM`.
+- A peer lost while the socket lingers is redialed.
+- `inproc://` links sockets in different reactors, such as one in a `Sync`
+  block on its own thread and one on the IO thread. The bound side set up
+  the link from the connecting thread, spawning tasks into a reactor that
+  wasn't its own: leaving `Sync` hung and burned CPU, or the IO thread
+  spun and the process ignored `SIGTERM`. A socket made with `parent:` in
+  another thread raises `ThreadError` instead.
+- A socket made before `fork` raises `SocketDeadError` in the child when it
+  sends or receives, and its `#close` does nothing there. Sends went
+  nowhere and receives hung, and closing it could shut down the parent's
+  connections.
+- Exiting with dialed sockets left open no longer logs
+  `Async::Task::FinishedError` warnings from reconnects.
+- `GETTING_STARTED.md` said `linger` defaults to 0. It is `Float::INFINITY`,
+  like libzmq. The Lazy Pirate snippet and the freelance example now set
+  `linger = 0` on retried REQs; with the default, `#close` waited forever
+  for a request no server took.
 
 ## [0.30.3] - 2026-12-03
 

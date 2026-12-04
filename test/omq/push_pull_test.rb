@@ -73,6 +73,40 @@ class OMQPushPullTest < Minitest::Spec
         pull2&.close
       end
     end
+
+
+    %w[tcp inproc].each do |transport|
+      it "deals a burst evenly among idle peers over #{transport}, like libzmq" do
+        Async do |task|
+          push  = OMQ::PUSH.new(linger: 0)
+          ep    = push.bind(transport == "tcp" ? "tcp://127.0.0.1:0" : "inproc://push-burst").to_s
+          pulls = 4.times.map { OMQ::PULL.connect(ep) }
+          task.with_timeout(2) { sleep 0.001 until push.connection_count == 4 }
+
+          # No send yields: the pumps see the whole burst at once.
+          100.times { |i| push << i.to_s }
+
+          counts  = Array.new(4, 0)
+          done    = Async::Promise.new
+          readers = pulls.each_with_index.map do |pull, i|
+            task.async do
+              loop do
+                pull.receive
+                counts[i] += 1
+                done.resolve(true) if counts.sum == 100
+              end
+            end
+          end
+
+          done.wait
+          assert_equal [25, 25, 25, 25], counts
+        ensure
+          readers&.each(&:stop)
+          pulls&.each(&:close)
+          push&.close
+        end
+      end
+    end
     it "distributes across peers in recv-then-send loop (pipe pattern)" do
       skip "flaky on CI — hangs under the GHA scheduler, passes locally" if ENV["CI"]
       Async do

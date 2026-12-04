@@ -84,6 +84,56 @@ class OMQTransportInprocTest < Minitest::Spec
     end
 
 
+    describe "between reactors" do
+      # Binds a PULL in an Async reactor of its own thread and returns
+      # that thread, which ends with what the PULL received.
+      def pull_in_thread(endpoint, count: 1)
+        bound  = Thread::Queue.new
+        thread = Thread.new do
+          Async do
+            pull              = OMQ::PULL.bind(endpoint)
+            pull.recv_timeout = 1
+            bound << true
+            count.times.map { pull.receive.first }
+          ensure
+            pull&.close
+          end.wait
+        end
+
+        bound.pop
+        thread
+      end
+
+
+      it "links a socket on the IO thread to one in another reactor" do
+        server = pull_in_thread("inproc://cross-io")
+        push   = OMQ::PUSH.connect("inproc://cross-io")
+        push << "across"
+
+        assert_equal ["across"], server.value
+      ensure
+        push&.close
+      end
+
+
+      it "links sockets in two Async reactors" do
+        server = pull_in_thread("inproc://cross-async", count: 3)
+
+        client = Thread.new do
+          Async do
+            push = OMQ::PUSH.connect("inproc://cross-async")
+            3.times { |i| push << i.to_s }
+          ensure
+            push&.close
+          end.wait
+        end
+
+        assert_equal %w[0 1 2], server.value
+        client.join
+      end
+    end
+
+
     describe "Pipe" do
       it "transforms buffered messages and drops nil results before and after wiring" do
         Async do

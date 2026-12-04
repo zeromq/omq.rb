@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `#wait_readable(timeout)` waits until a message can be received and keeps
+  it for `#receive`, and `#wait_writable` returns `true`. Both returned
+  `true` at once.
+
 ## [0.3.4] - 2026-12-03
 
 ### Added

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- `Connection#linger_close` gives up at its timeout when a writer is blocked
+  on a peer that stopped reading, then shuts the socket down under it. It
+  waited for that writer first, forever, before the timeout applied.
+
 ## [0.11.1] - 2026-12-03
 
 ### Added

@@ -224,8 +224,9 @@ The per-peer model turned out to be over-engineered:
 The revert to per-socket HWM with work-stealing send pumps removed
 the staging queue, the per-connection queue map, and the double-
 drain race condition. One shared bounded queue per socket, drained
-by N per-connection send pumps that race to dequeue. Per-pump batch
-caps enforce fairness across the work-stealing pumps.
+by N per-connection send pumps that race to dequeue. Each pump takes
+at most its share of what is queued, split with the pumps waiting for
+work, so a burst is dealt evenly across the work-stealing pumps.
 
 This is strictly better PUSH semantics than libzmq's strict
 per-pipe round-robin, which is a known footgun where one slow

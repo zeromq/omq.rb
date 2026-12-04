@@ -99,6 +99,37 @@ class OMQTransportTCPTest < Minitest::Spec
     end
 
 
+    it "applies TCP keepalive options to dialed and accepted connections" do
+      Async do
+        pull = OMQ::PULL.new
+        push = OMQ::PUSH.new
+
+        [pull, push].each do |socket|
+          socket.tcp_keepalive          = true
+          socket.tcp_keepalive_idle     = 30
+          socket.tcp_keepalive_interval = 5
+          socket.tcp_keepalive_count    = 3
+        end
+
+        port = pull.bind("tcp://127.0.0.1:0").port
+        push.connect("tcp://127.0.0.1:#{port}")
+        wait_connected(push, pull)
+
+        [pull, push].each do |socket|
+          sock = socket.engine.connections.keys.first.io.io
+
+          assert sock.getsockopt(::Socket::SOL_SOCKET, ::Socket::SO_KEEPALIVE).bool
+          assert_equal 30, sock.getsockopt(::Socket::IPPROTO_TCP, ::Socket.const_get(OMQ::Transport::TCP::KEEPALIVE_IDLE)).int
+          assert_equal 5, sock.getsockopt(::Socket::IPPROTO_TCP, ::Socket::TCP_KEEPINTVL).int
+          assert_equal 3, sock.getsockopt(::Socket::IPPROTO_TCP, ::Socket::TCP_KEEPCNT).int
+        end
+      ensure
+        push&.close
+        pull&.close
+      end
+    end
+
+
     it "keeps accepting after a transient accept error" do
       Async do
         pull = OMQ::PULL.new
@@ -218,16 +249,70 @@ class OMQTransportTCPTest < Minitest::Spec
     end
 
 
+    describe "endpoint checks" do
+      it "rejects an endpoint without a port" do
+        pull = OMQ::PULL.new
+        push = OMQ::PUSH.new
+        assert_raises(ArgumentError) { pull.bind("tcp://127.0.0.1") }
+        assert_raises(ArgumentError) { push.connect("tcp://127.0.0.1") }
+      ensure
+        push&.close
+        pull&.close
+      end
+
+
+      it "rejects a port above 65535" do
+        pull = OMQ::PULL.new
+        push = OMQ::PUSH.new
+        assert_raises(ArgumentError) { pull.bind("tcp://127.0.0.1:70000") }
+        assert_raises(ArgumentError) { push.connect("tcp://127.0.0.1:70000") }
+      ensure
+        push&.close
+        pull&.close
+      end
+
+
+      it "rejects a connect to port 0" do
+        push = OMQ::PUSH.new
+        assert_raises(ArgumentError) { push.connect("tcp://127.0.0.1:0") }
+      ensure
+        push&.close
+      end
+
+
+      it "retries a host that doesn't resolve instead of raising" do
+        Async do
+          push = OMQ::PUSH.new(linger: 0)
+          push.reconnect_interval = RECONNECT_INTERVAL
+
+          retried = Async::Promise.new
+          push.monitor do |event|
+            retried.resolve(event.detail[:error]) if event.type == :connect_retried
+          end
+
+          push.connect("tcp://omq-test.invalid:5555")
+          assert_kind_of OMQ::RESOLUTION_ERROR, retried.wait
+        ensure
+          push&.close
+        end
+      end
+    end
+
+
     describe "host normalization" do
       it "normalize_bind_host maps * to nil (dual-stack wildcard)" do
         assert_nil OMQ::Transport::TCP.normalize_bind_host("*")
       end
 
-      it "normalize_bind_host maps localhost/empty/nil to loopback_host" do
+      it "normalize_bind_host maps empty/nil to loopback_host" do
         lb = OMQ::Transport::TCP.loopback_host
-        assert_equal lb, OMQ::Transport::TCP.normalize_bind_host("localhost")
         assert_equal lb, OMQ::Transport::TCP.normalize_bind_host("")
         assert_equal lb, OMQ::Transport::TCP.normalize_bind_host(nil)
+      end
+
+
+      it "normalize_bind_host leaves localhost to the resolver" do
+        assert_equal "localhost", OMQ::Transport::TCP.normalize_bind_host("localhost")
       end
 
       it "normalize_bind_host passes through explicit addresses" do
@@ -236,12 +321,12 @@ class OMQTransportTCPTest < Minitest::Spec
         assert_equal "10.1.2.3", OMQ::Transport::TCP.normalize_bind_host("10.1.2.3")
       end
 
-      it "normalize_connect_host maps *, empty, nil, localhost to loopback_host" do
+      it "normalize_connect_host maps *, empty, nil to loopback_host" do
         lb = OMQ::Transport::TCP.loopback_host
         assert_equal lb, OMQ::Transport::TCP.normalize_connect_host("*")
         assert_equal lb, OMQ::Transport::TCP.normalize_connect_host("")
         assert_equal lb, OMQ::Transport::TCP.normalize_connect_host(nil)
-        assert_equal lb, OMQ::Transport::TCP.normalize_connect_host("localhost")
+        assert_equal "localhost", OMQ::Transport::TCP.normalize_connect_host("localhost")
       end
 
       it "normalize_connect_host passes through real hostnames" do
@@ -274,6 +359,25 @@ class OMQTransportTCPTest < Minitest::Spec
         pull&.close
       end
     end
+
+    it "binds tcp://localhost on every address localhost resolves to" do
+      Async do
+        pull = OMQ::PULL.new
+        port = pull.bind("tcp://localhost:0").port
+
+        addresses = Addrinfo.getaddrinfo("localhost", nil, nil, :STREAM).map(&:ip_address).uniq
+        pushes    = addresses.map do |address|
+          host = address.include?(":") ? "[#{address}]" : address
+          OMQ::PUSH.connect("tcp://#{host}:#{port}").tap { |push| push << address }
+        end
+
+        assert_equal addresses.sort, addresses.size.times.map { pull.receive.first }.sort
+      ensure
+        pushes&.each(&:close)
+        pull&.close
+      end
+    end
+
 
     it "binds tcp://localhost:0 and tcp://:0 to the preferred loopback family" do
       Async do

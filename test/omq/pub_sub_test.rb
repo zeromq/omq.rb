@@ -222,9 +222,76 @@ class OMQPubSubTest < Minitest::Spec
     end
 
 
+    it "counts only messages a subscriber asked for against its HWM" do
+      Async do
+        pub  = OMQ::PUB.new(send_hwm: 10, linger: 0)
+        port = pub.bind("tcp://127.0.0.1:0").port
+        sub  = OMQ::SUB.connect("tcp://127.0.0.1:#{port}", subscribe: "wanted", recv_timeout: 1)
+        pub.subscriber_joined.wait
+
+        # The send pump doesn't run in between: no send yields.
+        100.times { pub << "other" }
+        pub << "wanted"
+
+        assert_equal ["wanted"], sub.receive
+      ensure
+        sub&.close
+        pub&.close
+      end
+    end
+
+
+    it "lets the send pump drain before dropping in a loop that never yields" do
+      Async do
+        pub  = OMQ::PUB.new(send_hwm: 10, linger: 0)
+        port = pub.bind("tcp://127.0.0.1:0").port
+        sub  = OMQ::SUB.connect("tcp://127.0.0.1:#{port}", subscribe: "", recv_timeout: 1)
+        pub.subscriber_joined.wait
+
+        1000.times { |i| pub << i.to_s }
+
+        assert_equal (0...1000).map(&:to_s), 1000.times.map { sub.receive.first }
+      ensure
+        sub&.close
+        pub&.close
+      end
+    end
+
+
+    it "drops for a subscriber that stopped reading without stalling the publisher" do
+      server = TCPServer.new("127.0.0.1", 0)
+      port   = server.addr[1]
+
+      # A subscriber that completes the handshake and then never reads.
+      peer = Thread.new do
+        sock = server.accept
+        conn = Protocol::ZMTP::Connection.new(IO::Stream::Buffered.wrap(sock), socket_type: "SUB", as_server: true)
+        conn.handshake!
+        conn.send_command(Protocol::ZMTP::Codec::Command.subscribe(""))
+        sock
+      end
+
+      Async do
+        pub = OMQ::PUB.new(send_hwm: 10, linger: 0)
+        pub.connect("tcp://127.0.0.1:#{port}")
+        pub.subscriber_joined.wait
+
+        # Fills the kernel buffers, then drops.
+        2000.times { pub << "x" * 65_536 }
+      ensure
+        pub&.close
+      end
+    ensure
+      peer&.value&.close
+      server&.close
+    end
+
+
     it "counts subscriptions like libzmq" do
       Async do
-        xpub = OMQ::XPUB.bind("inproc://pubsub-counted")
+        xpub = OMQ::XPUB.new
+        xpub.xpub_verboser = true # every subscribe and cancel the SUB sends
+        xpub.bind("inproc://pubsub-counted")
         sub  = OMQ::SUB.connect("inproc://pubsub-counted")
 
         sub.subscribe("a")
@@ -307,7 +374,7 @@ class OMQPubSubTest < Minitest::Spec
         xsub.send("\x01stock.".b)
 
         # Wait for subscription to propagate
-        Async::Task.current.yield
+        pub.subscriber_joined.wait
 
         pub.send("stock.AAPL")
         msg = xsub.receive
@@ -323,7 +390,7 @@ class OMQPubSubTest < Minitest::Spec
         pub  = OMQ::PUB.bind("ruby://pub-xsub-2")
         xsub = OMQ::XSUB.connect("ruby://pub-xsub-2", subscribe: "fx.")
 
-        Async::Task.current.yield
+        pub.subscriber_joined.wait
 
         pub.send("fx.EURUSD")
         msg = xsub.receive
@@ -333,6 +400,54 @@ class OMQPubSubTest < Minitest::Spec
         pub&.close
       end
     end
+
+    it "XPUB reports a topic's first subscribe and last cancel only, like libzmq" do
+      Async do
+        xpub = OMQ::XPUB.bind("inproc://xpub-dedup")
+        a    = OMQ::SUB.connect("inproc://xpub-dedup", subscribe: "news.")
+        assert_equal ["\x01news.".b], xpub.receive
+
+        b = OMQ::SUB.connect("inproc://xpub-dedup", subscribe: "news.")
+        b.subscribe("sports.")
+        assert_equal ["\x01sports.".b], xpub.receive
+
+        a.unsubscribe("news.")
+        b.unsubscribe("news.")
+        assert_equal ["\x00news.".b], xpub.receive
+
+        b.close
+        assert_equal ["\x00sports.".b], xpub.receive
+        assert_raises(IO::TimeoutError) { xpub.receive(timeout: 0.02) }
+      ensure
+        a&.close
+        b&.close
+        xpub&.close
+      end
+    end
+
+
+    it "XPUB reports every subscribe with xpub_verbose, and every cancel with xpub_verboser" do
+      Async do
+        xpub = OMQ::XPUB.new
+        xpub.xpub_verboser = true
+        xpub.bind("inproc://xpub-verbose")
+
+        a = OMQ::SUB.connect("inproc://xpub-verbose", subscribe: "news.")
+        assert_equal ["\x01news.".b], xpub.receive
+        b = OMQ::SUB.connect("inproc://xpub-verbose", subscribe: "news.")
+        assert_equal ["\x01news.".b], xpub.receive
+
+        a.unsubscribe("news.")
+        assert_equal ["\x00news.".b], xpub.receive
+        b.close
+        assert_equal ["\x00news.".b], xpub.receive
+      ensure
+        a&.close
+        b&.close
+        xpub&.close
+      end
+    end
+
 
     it "XPUB receives unsubscription notifications" do
       Async do

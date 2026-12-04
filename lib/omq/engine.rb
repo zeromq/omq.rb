@@ -29,15 +29,27 @@ module OMQ
     PEER_CLOSE_TIMEOUT = 10
 
 
+    # How often an infinite linger checks whether its reactor exits.
+    LINGER_EXIT_CHECK = 0.1
+
+
     # Scheme → transport module registry.
     # Plugins add entries via +Engine.transports["scheme"] = MyTransport+.
     #
-    @transports = {}
+    @transports  = {}
+    @exit_linger = 5
 
 
     class << self
       # @return [Hash{String => Module}] registered transports
       attr_reader :transports
+
+
+      # @return [Numeric] seconds an infinite linger lasts once the
+      #   reactor exits: the IO thread at process exit, or the Async
+      #   block that closed the socket. A finite linger is honored in
+      #   full. Default 5.
+      attr_accessor :exit_linger
 
 
       # The URI {#bind} and {#connect} return for +endpoint+. A transport
@@ -74,6 +86,12 @@ module OMQ
     # @return [Hash{Connection => ConnectionLifecycle}] active connections
     #
     attr_reader :connections
+
+
+    # @return [Async::Task, nil] the task draining the send queues
+    #   after {#close}, while the socket lingers
+    #
+    attr_reader :linger_task
 
 
     # Optional proc that wraps new connections (e.g. for serialization).
@@ -162,9 +180,18 @@ module OMQ
     end
 
 
-    # @return [Boolean] true once the socket is closed
+    # @return [Boolean] true once {#close} or {#stop} started, also while
+    #   the socket lingers
     #
     def closed?
+      !@lifecycle.alive?
+    end
+
+
+    # @return [Boolean] true once the socket is torn down, after any
+    #   linger
+    #
+    def torn_down?
       @lifecycle.closed?
     end
 
@@ -370,7 +397,7 @@ module OMQ
     def redials?(endpoint)
       return false unless endpoint && @dialers.key?(endpoint)
 
-      @lifecycle.open? && @lifecycle.reconnect_enabled
+      !@lifecycle.closed? && @lifecycle.reconnect_enabled && !@lifecycle.parent_finished?
     end
 
 
@@ -399,13 +426,15 @@ module OMQ
 
     # Runs a send pump's write of a batch it took off a queue. Until the
     # block returns, {#drain_send_queues} counts the batch as unsent, so
-    # #close doesn't tear the connection down under the write.
+    # #close doesn't tear the connection down under the write. Taking
+    # the batch made room in the queue, so it wakes {#wait_writable}.
     #
     # @yield the write and flush
     # @return [Object] the block's value
     #
     def sending_batch
       @batches_sending += 1
+      wake_writers
       yield
     ensure
       @batches_sending -= 1
@@ -422,7 +451,7 @@ module OMQ
     def dequeue_recv
       raise @fatal_error if @fatal_error
       return @requeued.shift if @requeued && !@requeued.empty?
-      return if @lifecycle.closed?
+      return unless @lifecycle.alive?
 
       msg = routing.dequeue_recv
       raise @fatal_error if msg.nil? && @fatal_error
@@ -438,6 +467,39 @@ module OMQ
     #
     def requeue_recv(msg)
       (@requeued ||= []) << msg
+    end
+
+
+    # Waits until a message can be received, and keeps it for the next
+    # {#dequeue_recv}. Also returns once the socket is closed.
+    #
+    # @return [true]
+    #
+    def wait_readable
+      return true if @requeued && !@requeued.empty?
+
+      msg = dequeue_recv
+      requeue_recv(msg) if msg
+      true
+    end
+
+
+    # Waits until a send wouldn't block on a full send queue. Also
+    # returns once the socket is closed, as a send then raises at once.
+    # The waiter may run in another reactor, so it waits on a promise,
+    # which it takes before it checks for room: a pump that frees room
+    # after the check resolves it.
+    #
+    # @return [true]
+    #
+    def wait_writable
+      loop do
+        signal = (@room_signal ||= Async::Promise.new)
+        return true unless @lifecycle.alive?
+        return true if send_room?
+
+        signal.wait
+      end
     end
 
 
@@ -512,10 +574,12 @@ module OMQ
     end
 
 
-    # Closes all connections and listeners gracefully. Drains pending
-    # sends up to +linger+ seconds, then cascades teardown through the
-    # socket-level {SocketLifecycle#barrier} — every per-connection
-    # barrier is stopped as a side effect, cancelling every pump.
+    # Closes the socket: sends raise and receives return nil from now
+    # on. Queued messages still go out for up to +linger+ seconds, like
+    # libzmq's zmq_close: a {#linger_task} drains them in the
+    # background, so this returns at once, then cascades teardown
+    # through the socket-level {SocketLifecycle#barrier}. With nothing
+    # queued, or no linger, teardown happens before this returns.
     #
     # @return [void]
     #
@@ -526,48 +590,89 @@ module OMQ
       @lifecycle.start_closing!
       stop_listeners unless @connections.empty?
 
-      if @options.linger.nil? || @options.linger > 0
-        started = Async::Clock.now
-
-        drain_send_queues(@options.linger)
-
-        @linger_close_timeout = remaining_linger(started)
+      if lingers? && !send_queues_drained?
+        @linger_task = spawn_linger_task
+        wake_receivers
+      else
+        @linger_close_timeout = remaining_linger(nil) if lingers?
+        finish_close
       end
-
-      @lifecycle.finish_closing!
-
-      if @lifecycle.on_io_thread
-        Reactor.untrack_linger(@options.linger)
-      end
-
-      stop_listeners
-      tear_down_barrier
-      close_routing_queues
-      emit_monitor_event(:closed)
-      close_monitor_queue
     end
 
 
-    # Immediate hard stop: skips the linger drain and cascades teardown
-    # through the socket-level barrier. Intended for crash-path cleanup
-    # where {#close}'s drain is either unsafe or undesired.
+    # Closes the socket in its own reactor without waiting, as {#close}
+    # would: for a socket garbage collected while open. Takes no lock,
+    # so a finalizer can call it from any thread. A socket made with an
+    # explicit +parent:+ is left to that parent.
+    #
+    # @return [void]
+    #
+    def close_later
+      return unless @lifecycle.open?
+
+      post { close }
+    end
+
+
+    # Marks a socket the IO thread ran before a fork as dead in the
+    # child: its tasks and connections belong to the parent's reactor,
+    # which the child doesn't have. Touches none of them, since shutting
+    # a connection down would cut the parent's too. Sends and receives
+    # raise {SocketDeadError}, and {#close} does nothing.
+    #
+    # @param parent [Integer] the parent's pid
+    #
+    def forked!(parent)
+      @fatal_error = SocketDeadError.new("#{@socket_type} socket was made before fork, in process #{parent}; make sockets after fork")
+      @lifecycle.force_close! unless @lifecycle.closed?
+    end
+
+
+    # Runs +block+ in the socket's reactor: at once if that is the
+    # current thread's, else without waiting, in a task of its own.
+    # Lets a peer in another reactor, like an inproc one, hand this
+    # socket a connection.
+    #
+    # @raise [ThreadError] if the socket runs under an explicit
+    #   +parent:+ in another thread, which can't take work
+    #
+    def run_in_reactor(&block)
+      return yield if Thread.current == @lifecycle.reactor_thread
+      return if post(&block)
+
+      raise ThreadError, "#{@socket_type} socket made with parent: in another thread can't be reached from here"
+    end
+
+
+    # Hands +block+ to the socket's reactor without waiting.
+    #
+    # @return [Boolean] false if there is no way in
+    #
+    def post(&block)
+      if @lifecycle.on_io_thread
+        Reactor.post(&block)
+        true
+      else
+        @lifecycle.post(&block)
+      end
+    end
+
+
+    # Immediate hard stop: skips the linger drain, or cuts one short,
+    # and cascades teardown through the socket-level barrier. Intended
+    # for crash-path cleanup where {#close}'s drain is either unsafe or
+    # undesired.
     #
     # @return [void]
     #
     def stop
-      return unless @lifecycle.alive?
+      return if @lifecycle.closed?
 
       @lifecycle.force_close!
+      @linger_close_timeout = nil
 
-      if @lifecycle.on_io_thread
-        Reactor.untrack_linger(@options.linger)
-      end
-
-      stop_listeners
-      tear_down_barrier
-      close_routing_queues
-      emit_monitor_event(:closed)
-      close_monitor_queue
+      tear_down
+      stop_linger_task
     end
 
 
@@ -587,10 +692,15 @@ module OMQ
     def capture_parent_task(parent: nil)
       raise_if_closed!
 
-      task = @lifecycle.capture_parent_task(parent: parent, linger: @options.linger)
+      task = @lifecycle.capture_parent_task(
+        parent:,
+        annotation:      "#{@socket_type} socket",
+        on_reactor_stop: method(:stop),
+      )
 
       return unless task
 
+      Reactor.register(self) if @lifecycle.on_io_thread
       Maintenance.start(@lifecycle.barrier, @options.mechanism)
     end
 
@@ -630,37 +740,141 @@ module OMQ
     end
 
 
-    # Blocks until the routing strategy reports all send queues drained
-    # or +timeout+ seconds have elapsed. Called from the linger path on
-    # close so pending outgoing messages get a chance to flush. Sleeps
-    # until {#wake_drain} says something changed.
+    # Waits until the send queues drained or +linger+ ran out. Sleeps
+    # until {#wake_drain} says something changed. An infinite linger
+    # also wakes every {LINGER_EXIT_CHECK} seconds: once the reactor
+    # exits, it lasts {Engine.exit_linger} more.
     #
-    # @param timeout [Numeric, nil] max seconds to wait; nil = no limit
+    # @param linger [Numeric, nil] seconds; nil or Infinity: no limit
+    # @return [Float, nil] the deadline it ended with, nil for none
     #
-    def drain_send_queues(timeout)
-      return unless @routing.respond_to?(:send_queues_drained?)
-
-      deadline      = timeout&.finite? ? Async::Clock.now + timeout : nil # nil, Infinity: no limit
+    def drain_send_queues(linger)
+      deadline      = linger&.finite? ? Async::Clock.now + linger : nil
       @drain_signal = Async::Notification.new
 
-      until @batches_sending.zero? && @routing.send_queues_drained?
-        if deadline
-          remaining = deadline - Async::Clock.now
-          break if remaining <= 0
+      until send_queues_drained?
+        deadline ||= exit_deadline
+        wait       = deadline ? deadline - Async::Clock.now : LINGER_EXIT_CHECK
+        break if wait <= 0
 
-          Async::Task.current.with_timeout(remaining) { @drain_signal.wait }
-        else
-          @drain_signal.wait
+        begin
+          Async::Task.current.with_timeout(wait) { @drain_signal.wait }
+        rescue Async::TimeoutError
+          # linger expired, or time to check for the reactor's exit
         end
       end
-    rescue Async::TimeoutError
-      # linger expired
-    rescue Async::Stop
-      # Parent task is being cancelled — stop draining and let close
-      # proceed with the rest of teardown instead of propagating the
-      # cancellation out of the ensure path.
+
+      deadline
     ensure
       @drain_signal = nil
+    end
+
+
+    # @return [Boolean] true once no batch is being written and the
+    #   routing strategy's send queues are empty
+    #
+    def send_queues_drained?
+      return true unless @routing.respond_to?(:send_queues_drained?)
+
+      @batches_sending.zero? && @routing.send_queues_drained?
+    end
+
+
+    # @return [Boolean] true if {#close} waits for queued messages
+    #
+    def lingers?
+      linger = @options.linger
+
+      linger.nil? || linger > 0
+    end
+
+
+    # Drains the send queues in a task of its own, then tears down. Not
+    # transient: like libzmq's context termination, the reactor waits for
+    # it, up to the linger. Stopping it, or the task that called
+    # {#close}, ends the drain and closes the connections at once.
+    #
+    # @return [Async::Task]
+    #
+    def spawn_linger_task
+      Async::Task.current.async(annotation: "#{@socket_type} linger") do
+        deadline              = drain_send_queues(@options.linger)
+        @linger_close_timeout = remaining_linger(deadline)
+      rescue Async::Stop
+        @linger_close_timeout = nil
+      ensure
+        @linger_task = nil
+        finish_close unless @lifecycle.closed?
+      end
+    end
+
+
+    # Wakes receives blocked when the socket starts lingering: they
+    # return nil, like later ones. The receive queue stays open for the
+    # pumps until teardown.
+    #
+    def wake_receivers
+      @routing.wake_receivers if @routing.respond_to?(:wake_receivers)
+      wake_writers
+    end
+
+
+    # Wakes fibers in {#wait_writable}, in any reactor, to check again.
+    #
+    def wake_writers
+      signal = @room_signal
+      return unless signal
+
+      @room_signal = nil
+      signal.resolve(true)
+    end
+
+
+    # @return [Boolean] whether a send wouldn't block on a full queue.
+    #   Routings that never block a send, such as ROUTER, have no
+    #   +send_room?+.
+    #
+    def send_room?
+      !routing.respond_to?(:send_room?) || routing.send_room?
+    end
+
+
+    # Stops a {#linger_task} still draining, unless that is the caller.
+    #
+    def stop_linger_task
+      task, @linger_task = @linger_task, nil
+
+      return if task.nil? || task.equal?(Async::Task.current?)
+
+      task.stop
+    end
+
+
+    # @return [Float, nil] when an infinite linger ends: {.exit_linger}
+    #   from now once the reactor exits, else nil
+    #
+    def exit_deadline
+      Async::Clock.now + Engine.exit_linger if reactor_exiting?
+    end
+
+
+    # The reactor exits once no task above the current one still runs
+    # its block: the IO thread's loop ended, or the Async block that
+    # called {#close} returned. Async keeps running only for tasks like
+    # this one then.
+    #
+    # @return [Boolean]
+    #
+    def reactor_exiting?
+      task = Async::Task.current.parent
+
+      while task.is_a?(Async::Task)
+        return false if task.alive?
+
+        task = task.parent
+      end
+
+      true
     end
 
 
@@ -765,6 +979,7 @@ module OMQ
     #
     def tear_down_barrier
       @lifecycle.barrier&.stop
+      @lifecycle.release_root_task
     end
 
 
@@ -773,6 +988,7 @@ module OMQ
     def raise_if_closed!
       return if @lifecycle.alive?
 
+      raise @fatal_error if @fatal_error
       raise SocketClosedError, "#{@socket_type} socket is closed"
     end
 
@@ -788,26 +1004,51 @@ module OMQ
     end
 
 
-    # The rest of the linger after the send queues drained, or
-    # PEER_CLOSE_TIMEOUT without a limit.
+    # How long a closing connection waits for its peer to read what we
+    # sent: the rest of the linger, or PEER_CLOSE_TIMEOUT without a
+    # limit.
     #
-    # @param started [Float] when {#close} started draining
+    # @param deadline [Float, nil] when the linger ends, nil for never
     # @return [Numeric]
     #
-    def remaining_linger(started)
+    def remaining_linger(deadline)
       linger = @options.linger
 
+      return [deadline - Async::Clock.now, 0].max if deadline
       return PEER_CLOSE_TIMEOUT unless linger&.finite?
 
-      [linger - (Async::Clock.now - started), 0].max
+      linger
     end
 
 
-    # Wakes fibers blocked in a send (they raise {SocketClosedError}) or
-    # a receive (they get +nil+).
+    # The end of {#close}, after any linger.
+    #
+    def finish_close
+      @lifecycle.finish_closing!
+      tear_down
+    end
+
+
+    # Stops listeners and every task, wakes blocked senders and
+    # receivers, and reports the socket closed.
+    #
+    def tear_down
+      Reactor.unregister(self) if @lifecycle.on_io_thread
+
+      stop_listeners
+      tear_down_barrier
+      close_routing_queues
+      emit_monitor_event(:closed)
+      close_monitor_queue
+    end
+
+
+    # Wakes fibers blocked in a send (they raise {SocketClosedError}), a
+    # receive (they get +nil+) or {#wait_writable}.
     #
     def close_routing_queues
       @routing.close_queues if @routing.respond_to?(:close_queues)
+      wake_writers
     end
 
   end

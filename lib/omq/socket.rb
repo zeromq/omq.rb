@@ -8,6 +8,17 @@ module OMQ
   class Socket
     extend Forwardable
 
+    # A finalizer that closes +engine+ once its socket is garbage
+    # collected while open. It must not reference the socket.
+    #
+    # @param engine [Engine]
+    # @return [Proc]
+    #
+    def self.close_on_collect(engine)
+      proc { engine.close_later }
+    end
+
+
     # Creates a new socket and binds it to the given endpoint.
     #
     # @param endpoint [String]
@@ -42,6 +53,13 @@ module OMQ
     attr_reader :engine
 
 
+    # @return [URI::Generic, nil] what the last {#bind} or {#connect}
+    #   returned, like libzmq's +ZMQ_LAST_ENDPOINT+: the port a bind to
+    #   port 0 got, also for a socket made with +.bind+
+    #
+    attr_reader :last_endpoint
+
+
     # Delegate socket option accessors to @options.
     #
     def_delegators :@options,
@@ -56,6 +74,12 @@ module OMQ
       :router_mandatory,      :router_mandatory=,
       :router_mandatory?,
       :conflate,              :conflate=,
+      :xpub_verbose,          :xpub_verbose=,
+      :xpub_verboser,         :xpub_verboser=,
+      :tcp_keepalive,         :tcp_keepalive=,
+      :tcp_keepalive_idle,    :tcp_keepalive_idle=,
+      :tcp_keepalive_interval, :tcp_keepalive_interval=,
+      :tcp_keepalive_count,   :tcp_keepalive_count=,
       :reconnect_interval,    :reconnect_interval=,
       :heartbeat_interval,    :heartbeat_interval=,
       :heartbeat_ttl,         :heartbeat_ttl=,
@@ -111,7 +135,7 @@ module OMQ
     #
     def bind(endpoint, parent: nil, **opts)
       ensure_parent_task(parent: parent)
-      Reactor.run { @engine.bind(endpoint, **opts) } # TODO: use timeout?
+      @last_endpoint = Reactor.run { @engine.bind(endpoint, **opts) } # TODO: use timeout?
     end
 
 
@@ -123,7 +147,7 @@ module OMQ
     #
     def connect(endpoint, parent: nil, **opts)
       ensure_parent_task(parent: parent)
-      Reactor.run { @engine.connect(endpoint, **opts) } # TODO: use timeout?
+      @last_endpoint = Reactor.run { @engine.connect(endpoint, **opts) } # TODO: use timeout?
     end
 
 
@@ -187,6 +211,12 @@ module OMQ
     # The block receives {MonitorEvent} instances until the socket is
     # closed or the returned task is stopped.
     #
+    # The block runs in the socket's reactor: for a socket made outside
+    # Async, on the shared IO thread that does the I/O of every such
+    # socket in the process. A block that blocks without the fiber
+    # scheduler, or computes for long, stalls them all. To handle events
+    # on a thread of your own, push them onto a +Thread::Queue+ there.
+    #
     # @yield [event] called for each lifecycle event
     # @yieldparam event [MonitorEvent]
     # @return [Async::Task] the monitor task (call +#stop+ to end early)
@@ -239,15 +269,27 @@ module OMQ
     end
 
 
-    # Closes the socket and releases all resources. Drains pending sends
-    # up to +linger+ seconds, then cascades teardown through the
-    # socket-level Async::Barrier — every connection's per-connection
-    # barrier is stopped, cancelling every pump.
+    # Closes the socket and returns at once, like libzmq's zmq_close:
+    # sends raise and receives return nil from now on. Messages still
+    # queued go out in the background for up to +linger+ seconds
+    # (forever by default), then every connection and task stops. The
+    # reactor waits for that, but once it exits (the IO thread at
+    # process exit, or the Async block that closed the socket) an
+    # infinite linger lasts {Engine.exit_linger} more.
+    #
+    # A socket that is already closed returns at once. That includes
+    # sockets the IO thread closed when it shut down at exit.
     #
     # @return [nil]
     #
     def close
+      return if closed?
+
       Reactor.run { @engine.close } # TODO: use timeout?
+      nil
+    rescue SocketClosedError
+      raise unless closed? # the IO thread stopped meanwhile
+
       nil
     end
 
@@ -258,15 +300,27 @@ module OMQ
     end
 
 
-    # Immediate hard stop. Skips the linger drain and cascades teardown
-    # through the socket-level Async::Barrier. Intended for crash-path
-    # cleanup or when the caller already knows no pending sends matter.
+    # Immediate hard stop. Skips the linger drain, or cuts one after
+    # {#close} short, and cascades teardown through the socket-level
+    # Async::Barrier. Intended for crash-path cleanup or when the caller
+    # already knows no pending sends matter.
     #
     # @return [nil]
     #
     def stop
       Reactor.run { @engine.stop } # TODO: use timeout?
       nil
+    end
+
+
+    # Raises for a socket that can't send, instead of +Object#send+
+    # calling a method named after the message. {Writable#send}
+    # overrides it. Call a method by name with +__send__+.
+    #
+    # @raise [NoMethodError]
+    #
+    def send(*)
+      raise NoMethodError, "#{self.class} sockets can't send (call a method by name with #__send__)"
     end
 
 
@@ -338,11 +392,28 @@ module OMQ
       engine_class = Backend.fetch(backend_name)
       raise ArgumentError, "unknown backend: #{backend}" unless engine_class
 
-      @engine = engine_class.new(socket_type, @options)
+      @socket_type = socket_type
+      @engine      = engine_class.new(socket_type, @options)
+
+      if @engine.respond_to?(:close_later)
+        ObjectSpace.define_finalizer(self, Socket.close_on_collect(@engine))
+      end
     end
 
 
     private
+
+
+    # Raises the IO::TimeoutError of a timed out +operation+, saying
+    # which and after how long instead of "execution expired".
+    #
+    # @param operation [String] e.g. "receive"
+    # @param timeout [Numeric]
+    # @raise [IO::TimeoutError]
+    #
+    def raise_timed_out(operation, timeout)
+      raise IO::TimeoutError, "#{@socket_type} #{operation} timed out after #{timeout} s", cause: nil
+    end
 
 
     def default_backend

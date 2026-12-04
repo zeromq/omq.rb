@@ -156,7 +156,12 @@ module OMQ
 
           # A refused client closes its pipe; don't hand the server a dead peer.
           client_engine.connection_ready(client_pipe, endpoint: endpoint, dialed: true) or return
-          server_engine.connection_ready(server_pipe, endpoint: endpoint)
+
+          # The server may run in another reactor, which only it may
+          # spawn tasks in.
+          server_engine.run_in_reactor do
+            server_engine.connection_ready(server_pipe, endpoint: endpoint)
+          end
         end
 
 

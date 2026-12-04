@@ -117,11 +117,12 @@ module OMQ
           conn.max_message_parts = @engine.options.max_message_parts
         end
 
-        Async::Task.current.with_timeout(handshake_timeout) do
+        timeout = handshake_timeout
+        Async::Task.current.with_timeout(timeout, Async::TimeoutError, "ZMTP handshake timed out after #{timeout} s") do
           conn.handshake!
         end
 
-        Heartbeat.start(@barrier, conn, @engine.options)
+        Heartbeat.start(@barrier, conn, @engine.options, lifecycle: self)
         ready!(conn)
         @conn
       rescue Protocol::ZMTP::Error, *CONNECTION_LOST, Async::TimeoutError => error
@@ -135,7 +136,7 @@ module OMQ
         # spawn_connection's ensure-block close! skips maybe_reconnect,
         # leaving the endpoint dead. Race is exposed when a peer RSTs
         # mid-handshake (e.g. LINGER 0 close against an in-flight connect).
-        tear_down!(reconnect: !error.is_a?(Protocol::ZMTP::FatalHandshakeError))
+        tear_down!(reconnect: !error.is_a?(Protocol::ZMTP::FatalHandshakeError), reason: error)
         raise
       end
 

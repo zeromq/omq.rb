@@ -52,6 +52,7 @@ describe 'Freelance' do
         endpoints.each do |ep|
           req = OMQ::REQ.connect(ep)
           req.recv_timeout = 0.15
+          req.linger       = 0
 
           req << "request-#{i}"
           begin
@@ -124,6 +125,7 @@ describe 'Freelance' do
         try_order.each do |ep|
           req = OMQ::REQ.connect(ep)
           req.recv_timeout = 0.2
+          req.linger       = 0
 
           req << "request-#{i}"
           begin

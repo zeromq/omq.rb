@@ -11,6 +11,9 @@ module OMQ
     module TCP
       Engine.transports["tcp"] = self
 
+      # TCP_KEEPIDLE on Linux and the BSDs, TCP_KEEPALIVE on macOS.
+      KEEPALIVE_IDLE = %i[TCP_KEEPIDLE TCP_KEEPALIVE].find { |name| ::Socket.const_defined?(name) }
+
 
       class << self
         # ZMTP connection class used for TCP-accepted/dialed peers.
@@ -59,39 +62,43 @@ module OMQ
         end
 
 
-        # Validates that the endpoint's host can be resolved.
+        # Checks a connect endpoint's port. Its host is resolved when
+        # dialing, like libzmq: a name that doesn't resolve is retried.
         #
         # @param endpoint [String]
         # @return [void]
+        # @raise [ArgumentError] without a port, or with port 0 or one
+        #   above 65535
         #
         def validate_endpoint!(endpoint)
-          host, _port = parse_endpoint(endpoint)
-          lookup_host = normalize_bind_host(host)
-          Addrinfo.getaddrinfo(lookup_host, nil, nil, :STREAM) if lookup_host
+          _host, port = parse_endpoint(endpoint)
+          raise ArgumentError, "#{endpoint}: can't connect to port 0" if port.zero?
         end
 
 
         # Normalizes the bind host:
-        #   "*"                    → nil (dual-stack wildcard via AI_PASSIVE)
-        #   "" / nil / "localhost" → loopback_host (::1 on IPv6-capable hosts, else 127.0.0.1)
-        #   else                   → unchanged
+        #   "*"      → nil (dual-stack wildcard via AI_PASSIVE)
+        #   "" / nil → loopback_host (::1 on IPv6-capable hosts, else 127.0.0.1)
+        #   else     → unchanged: "localhost" binds every address it
+        #              resolves to, 127.0.0.1 and ::1, so peers that
+        #              resolve it to either reach us
         #
         def normalize_bind_host(host)
           case host
           when "*" then nil
-          when nil, "", "localhost" then loopback_host
+          when nil, "" then loopback_host
           else host
           end
         end
 
 
-        # Normalizes the connect host: "", nil, "*", and "localhost" all
-        # map to the loopback host. Everything else is passed through so
-        # real hostnames still go through the resolver + Happy Eyeballs.
+        # Normalizes the connect host: "", nil and "*" map to the
+        # loopback host. Everything else, "localhost" too, is passed
+        # through so it goes through the resolver + Happy Eyeballs.
         #
         def normalize_connect_host(host)
           case host
-          when nil, "", "*", "localhost" then loopback_host
+          when nil, "", "*" then loopback_host
           else host
           end
         end
@@ -125,20 +132,27 @@ module OMQ
         #
         # @param endpoint [String]
         # @return [Array(String, Integer)]
+        # @raise [ArgumentError] without a port, or with one above 65535
         #
         def parse_endpoint(endpoint)
-          uri = URI.parse(endpoint)
-          [uri.hostname, uri.port]
+          uri  = URI.parse(endpoint)
+          port = uri.port
+
+          raise ArgumentError, "#{endpoint} has no port" unless port
+          raise ArgumentError, "#{endpoint}: port #{port} is above 65535" if port > 65_535
+
+          [uri.hostname, port]
         end
 
 
-        # Applies SO_SNDBUF / SO_RCVBUF to +sock+ from the socket's
-        # {Options}. No-op when both are nil (OS default).
+        # Applies SO_SNDBUF / SO_RCVBUF and the TCP keepalive options to
+        # +sock+ from the socket's {Options}. Options left nil keep the
+        # OS default.
         #
         # @param sock [Socket, TCPSocket]
         # @param options [Options]
         #
-        def apply_buffer_sizes(sock, options)
+        def apply_socket_options(sock, options)
           if options.sndbuf
             sock.setsockopt(::Socket::SOL_SOCKET, ::Socket::SO_SNDBUF, options.sndbuf)
           end
@@ -146,6 +160,32 @@ module OMQ
           if options.rcvbuf
             sock.setsockopt(::Socket::SOL_SOCKET, ::Socket::SO_RCVBUF, options.rcvbuf)
           end
+
+          apply_keepalive(sock, options)
+        end
+
+
+        # The older name, which TCP-based transport plugins call.
+        alias_method :apply_buffer_sizes, :apply_socket_options
+
+
+        # Applies SO_KEEPALIVE, and while it's on, the idle time, probe
+        # interval and probe count, like libzmq. A platform without one
+        # of the TCP options keeps its default for it.
+        #
+        # @param sock [Socket, TCPSocket]
+        # @param options [Options]
+        #
+        def apply_keepalive(sock, options)
+          keepalive = options.tcp_keepalive
+          return if keepalive.nil?
+
+          sock.setsockopt(::Socket::SOL_SOCKET, ::Socket::SO_KEEPALIVE, keepalive)
+          return unless keepalive
+
+          set_tcp_option(sock, KEEPALIVE_IDLE, options.tcp_keepalive_idle)
+          set_tcp_option(sock, :TCP_KEEPINTVL, options.tcp_keepalive_interval)
+          set_tcp_option(sock, :TCP_KEEPCNT, options.tcp_keepalive_count)
         end
 
 
@@ -171,6 +211,19 @@ module OMQ
           end
 
           raise Errno::ECONNREFUSED, "#{remote.inspect_sockaddr} connected to itself"
+        end
+
+
+        private
+
+
+        # Sets the IPPROTO_TCP option named +name+ unless +value+ is nil
+        # or the platform lacks it.
+        #
+        def set_tcp_option(sock, name, value)
+          return if value.nil? || name.nil? || !::Socket.const_defined?(name)
+
+          sock.setsockopt(::Socket::IPPROTO_TCP, ::Socket.const_get(name), value)
         end
       end
 
@@ -206,7 +259,7 @@ module OMQ
           sock       = ::Socket.tcp(host, port, connect_timeout: TCP.connect_timeout(@engine.options))
 
           TCP.reject_self_connect!(sock)
-          TCP.apply_buffer_sizes(sock, @engine.options)
+          TCP.apply_socket_options(sock, @engine.options)
 
           @engine.handle_connected(IO::Stream::Buffered.wrap(sock), endpoint: @endpoint)
         end
@@ -258,7 +311,7 @@ module OMQ
             @barrier.async(transient: true, annotation:) do
               loop do
                 client, _addr = server.accept
-                TCP.apply_buffer_sizes(client, @engine.options)
+                TCP.apply_socket_options(client, @engine.options)
                 Async::Task.current.defer_stop do
                   yield IO::Stream::Buffered.wrap(client)
                 end

@@ -55,9 +55,9 @@ module OMQ
         delay, max_delay = init_delay(delay)
 
         loop do
-          break if @engine.closed?
+          break if @engine.torn_down?
           sleep quantized_wait(delay) if delay > 0
-          break if @engine.closed?
+          break if @engine.torn_down?
           begin
             @dialer.connect
             break
