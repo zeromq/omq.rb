@@ -5,14 +5,16 @@
 ### Added
 
 - `tcp_keepalive`, `tcp_keepalive_idle`, `tcp_keepalive_interval` and
-  `tcp_keepalive_count` reach the Rust socket. On MRI they need an omq-rs
-  release with these options, and unset timing options keep the OS
-  defaults. On JRuby, OMQ.java 0.3.0 needs all three, so unset ones take
-  Linux's defaults (7200 s idle, 75 s interval, 9 probes).
-- `xpub_verbose` and `xpub_verboser` reach the Rust socket on MRI. With an
-  omq-rs that has them, XPUB reports a prefix's first subscribe and last
-  cancel among its peers by default, like the Ruby engine. OMQ.java 0.3.0
-  on JRuby still reports every subscribe and cancel.
+  `tcp_keepalive_count` reach the Rust socket. Unset timing options keep
+  the OS defaults.
+- `xpub_verbose` and `xpub_verboser` reach the Rust socket.
+
+### Changed
+
+- Require omq-rs 0.3.8, and OMQ.java 0.6.5 on JRuby. XPUB reports a
+  prefix's first subscribe and last cancel among its peers, like the Ruby
+  engine, instead of every one.
+- JRuby on Linux ARM uses OMQ.java's `linux-aarch64` jar.
 
 ### Fixed
 

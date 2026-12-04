@@ -84,6 +84,8 @@ class RequirePathsTest < Minitest::Spec
   def test_java_platform_classifier_maps_supported_hosts
     assert_equal "linux-x86_64",
                  OMQ::Rust::Java.classifier_for(os_name: "Linux", os_arch: "amd64")
+    assert_equal "linux-aarch64",
+                 OMQ::Rust::Java.classifier_for(os_name: "Linux", os_arch: "aarch64")
     assert_equal "macos-aarch64",
                  OMQ::Rust::Java.classifier_for(os_name: "Mac OS X", os_arch: "aarch64")
     assert_equal "macos-x86_64",
@@ -95,7 +97,7 @@ class RequirePathsTest < Minitest::Spec
 
   def test_java_platform_classifier_rejects_unsupported_hosts
     error = assert_raises(OMQ::Rust::Java::UnsupportedPlatformError) do
-      OMQ::Rust::Java.classifier_for(os_name: "Linux", os_arch: "aarch64")
+      OMQ::Rust::Java.classifier_for(os_name: "Linux", os_arch: "riscv64")
     end
 
     assert_match(/unsupported OMQ\.java platform/, error.message)

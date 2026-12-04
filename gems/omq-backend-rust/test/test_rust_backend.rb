@@ -97,21 +97,8 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
       end
 
 
-      # omq-rs 0.3.7 and older reject the keepalive options.
-      #
-      def keepalive_supported?
-        return true if RUBY_ENGINE == "jruby"
-
-        OMQ.rs(:pull, tcp_keepalive: true).close
-        true
-      rescue ArgumentError
-        false
-      end
-
-
       it "applies tcp_keepalive to TCP connections" do
         skip "needs /proc/net/tcp" unless File.exist?("/proc/net/tcp")
-        skip "omq-rs lacks tcp_keepalive" unless keepalive_supported?
 
         run_backend do
           pull                    = OMQ::PULL.new(backend: BACKEND)
@@ -138,19 +125,6 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
 
 
     describe "XPUB subscription reports" do
-      # omq-rs 0.3.7 and older, and OMQ.java, report every subscribe and
-      # cancel and reject the verbose options.
-      #
-      def dedup_supported?
-        return false if RUBY_ENGINE == "jruby"
-
-        OMQ.rs(:xpub, xpub_verbose: true).close
-        true
-      rescue ArgumentError
-        false
-      end
-
-
       def xpub_with(**options)
         xpub              = OMQ::XPUB.new(backend: BACKEND)
         xpub.linger       = 0
@@ -161,8 +135,6 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
 
 
       it "reports a prefix's first subscribe and last cancel among peers" do
-        skip "omq-rs reports every subscribe and cancel" unless dedup_supported?
-
         run_backend do
           xpub     = xpub_with
           endpoint = "tcp://127.0.0.1:#{bind_port(xpub)}"
@@ -186,8 +158,6 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
 
 
       it "reports every subscribe and cancel with xpub_verboser" do
-        skip "omq-rs lacks xpub_verboser" unless dedup_supported?
-
         run_backend do
           xpub     = xpub_with(xpub_verboser: true)
           endpoint = "tcp://127.0.0.1:#{bind_port(xpub)}"
