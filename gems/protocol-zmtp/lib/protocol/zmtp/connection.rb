@@ -413,6 +413,16 @@ module Protocol
           # buffered close would flush behind it and never return. Shut
           # the socket down under it, which fails the blocked write,
           # then close it.
+          #
+          # FIXME: Before Ruby 4.0, closing an IO doesn't wake a fiber
+          # waiting on it in the fiber scheduler. With epoll or kqueue,
+          # the close drops the fd from the selector before the shutdown
+          # is reported (a UNIX socket's shutdown doesn't wake its own
+          # epoll waiter at all), so a writer fiber stays blocked
+          # forever. It waits inside Async's defer_cancel, so even the
+          # reactor's exit can't stop it. Fixing it means tracking the
+          # writer fiber on every write and interrupting it here, as
+          # Ruby 4.0's IO#close does.
           raw.shutdown if raw.respond_to?(:shutdown)
           raw.close
         else
