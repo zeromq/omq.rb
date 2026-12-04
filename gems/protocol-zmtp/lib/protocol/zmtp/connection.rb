@@ -76,6 +76,11 @@ module Protocol
       ENCRYPTED_WIRE_SLACK = 64
 
 
+      # Ruby 4.0's IO#close interrupts fibers waiting on the IO in the
+      # fiber scheduler. Before that, {#close} interrupts the writer.
+      CLOSE_INTERRUPTS_FIBERS = RUBY_VERSION >= "4.0"
+
+
       # @param io [#peek, #read_exactly, #write, #flush, #close] transport IO
       # @param socket_type [String] our socket type name (e.g. "REQ")
       # @param identity [String] our identity
@@ -101,6 +106,8 @@ module Protocol
         @peer_minor       = nil
         @metadata         = opts.empty? ? nil : opts.transform_keys(&:to_s)
         @mutex            = Mutex.new
+        @writer           = nil
+        @writer_scheduler = nil
         @last_received_at = nil
         @reading_paused   = false
         @peer_ttl         = nil
@@ -180,7 +187,7 @@ module Protocol
       # @return [void]
       def send_message(parts)
         with_deferred_cancel do
-          @mutex.synchronize do
+          with_write_lock do
             write_frames(parts)
             @io.flush
           end
@@ -195,7 +202,7 @@ module Protocol
       # @return [void]
       def write_message(parts)
         with_deferred_cancel do
-          @mutex.synchronize do
+          with_write_lock do
             write_frames(parts)
           end
         end
@@ -213,7 +220,7 @@ module Protocol
       # @return [void]
       def write_messages(messages)
         with_deferred_cancel do
-          @mutex.synchronize do
+          with_write_lock do
             i = 0
             n = messages.size
             while i < n
@@ -232,7 +239,7 @@ module Protocol
       # @return [void]
       def write_wire(wire_bytes)
         with_deferred_cancel do
-          @mutex.synchronize do
+          with_write_lock do
             @io.write(wire_bytes)
           end
         end
@@ -246,7 +253,7 @@ module Protocol
       # @return [void]
       def write_wire_batch(wire_strings)
         with_deferred_cancel do
-          @mutex.synchronize do
+          with_write_lock do
             i = 0
             n = wire_strings.size
             while i < n
@@ -271,7 +278,7 @@ module Protocol
       #
       # @return [void]
       def flush
-        @mutex.synchronize do
+        with_write_lock do
           @io.flush
         end
       end
@@ -311,7 +318,7 @@ module Protocol
       # @return [void]
       def send_command(command)
         with_deferred_cancel do
-          @mutex.synchronize do
+          with_write_lock do
             if @mechanism.encrypted?
               @io.write(@mechanism.encrypt(command.to_body, command: true))
             else
@@ -410,11 +417,8 @@ module Protocol
 
         if writing? && stalled?(raw)
           # A writer is blocked on a peer that stopped reading. A
-          # buffered close would flush behind it and never return. Shut
-          # the socket down under it, which fails the blocked write,
-          # then close it.
-          raw.shutdown if raw.respond_to?(:shutdown)
-          raw.close
+          # buffered close would flush behind it and never return.
+          close_under_writer(raw)
         else
           # Idle, or a write still making progress: flush and close.
           @io.close
@@ -463,6 +467,67 @@ module Protocol
       private
 
 
+      if CLOSE_INTERRUPTS_FIBERS
+        # Holds the write lock for the block.
+        def with_write_lock(&block)
+          @mutex.synchronize(&block)
+        end
+      else
+        # Holds the write lock for the block and records the fiber that
+        # holds it, and its scheduler, so {#close_under_writer} can
+        # interrupt it.
+        def with_write_lock
+          @mutex.synchronize do
+            @writer           = Fiber.current
+            @writer_scheduler = Fiber.current_scheduler
+
+            begin
+              yield
+            ensure
+              @writer           = nil
+              @writer_scheduler = nil
+            end
+          end
+        end
+      end
+
+
+      # Shuts the socket down under a blocked writer, which fails the
+      # blocked write, then closes it.
+      #
+      # Before Ruby 4.0, closing an IO doesn't wake a fiber waiting on
+      # it in the scheduler. With epoll or kqueue the close drops the
+      # fd from the selector before the shutdown is reported, so the
+      # writer would wait forever, inside defer_cancel where not even
+      # the reactor's exit can stop it. It's interrupted here instead,
+      # as Ruby 4.0's IO#close does. Nothing yields between the close
+      # and the interrupt, and the scheduler runs the interrupt before
+      # any IO event or timer, so it lands in the blocked write.
+      #
+      # @param raw [IO] the socket under the buffered stream
+      def close_under_writer(raw)
+        writer    = @writer
+        scheduler = @writer_scheduler
+
+        raw.shutdown if raw.respond_to?(:shutdown)
+        raw.close
+      ensure
+        interrupt_writer(writer, scheduler)
+      end
+
+
+      # @param writer [Fiber, nil] fiber holding the write lock, nil
+      #   from Ruby 4.0 on, which doesn't record it
+      # @param scheduler [Fiber::Scheduler, nil] the writer's scheduler
+      def interrupt_writer(writer, scheduler)
+        return unless writer&.alive?
+        return if writer.equal?(Fiber.current)
+        return unless scheduler.respond_to?(:fiber_interrupt)
+
+        scheduler.fiber_interrupt(writer, IOError.new("closed stream"))
+      end
+
+
       # Flushes and shuts down the write side under the write lock, so it
       # doesn't interleave with a frame write. Gives up at +deadline+: a
       # writer blocked on a peer that stopped reading holds the lock, and
@@ -475,7 +540,7 @@ module Protocol
         return false unless remaining.positive?
 
         with_timeout(remaining) do
-          @mutex.synchronize { @io.close_write }
+          with_write_lock { @io.close_write }
         end
 
         true
