@@ -54,6 +54,12 @@
 
 ### Fixed
 
+- The `:disconnected` monitor event says why: a heartbeat that timed out
+  reports `IO::TimeoutError` "heartbeat timed out: no traffic within 0.3 s
+  of a PING" (or within the peer's TTL), not the `IOError` "stream closed
+  in another thread" its own close caused. A stalled handshake reports
+  "ZMTP handshake timed out after 0.5 s", not "execution expired", and
+  the `:disconnected` event after a failed handshake carries its error.
 - `#wait_readable(timeout)` waits until a message can be received, without
   receiving it, and returns `nil` after the timeout. `#wait_writable` waits
   while the send queue is full. Both returned `true` at once, so a poll
