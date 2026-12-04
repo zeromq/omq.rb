@@ -7,6 +7,10 @@
 - `Connection#linger_close` gives up at its timeout when a writer is blocked
   on a peer that stopped reading, then shuts the socket down under it. It
   waited for that writer first, forever, before the timeout applied.
+- Before Ruby 4.0, `Connection#close` interrupts a writer fiber blocked on a
+  peer that stopped reading with an `IOError`. With epoll or kqueue, closing
+  the socket didn't wake it, and since it waits in `defer_cancel`, the reactor
+  couldn't exit. Ruby 4.0's `IO#close` already does this.
 
 ## [0.11.1] - 2026-12-03
 
