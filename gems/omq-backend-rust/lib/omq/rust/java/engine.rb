@@ -77,12 +77,6 @@ module OMQ
         POLL_SECONDS = 0.005
         POLL_DURATION = Duration.ofMillis((POLL_SECONDS * 1000).to_i)
 
-        # Linux's keepalive defaults, for knobs left unset when keepalive is
-        # on, as omq-rs uses them.
-        KEEPALIVE_IDLE     = 7200
-        KEEPALIVE_INTERVAL = 75
-        KEEPALIVE_COUNT    = 9
-
         attr_reader :options, :connections, :routing, :socket_type
         attr_reader :peer_connected, :all_peers_gone, :parent_task
         attr_reader :on_io_thread
@@ -298,20 +292,42 @@ module OMQ
         end
 
 
+        # SERVER messages carry the routing ID as metadata in OMQ.java, and
+        # as a leading 4-byte frame in OMQ, as with the MRI engine.
         def java_message(parts)
-          frames = parts.map { |part| part.to_java_bytes }
-          return Message.of(frames.first) if frames.size == 1
+          routing_id, parts = split_routing_id(parts)
+          frames            = parts.map { |part| part.to_java_bytes }
+          message           = frames.size == 1 ? Message.of(frames.first) : Message.multipart(*frames)
 
-          Message.multipart(*frames)
+          routing_id ? message.withRoutingId(routing_id) : message
         end
 
 
         def ruby_parts(message)
-          parts = []
+          parts      = []
+          routing_id = message.routingId
+
+          parts << [routing_id.getAsInt].pack("N").freeze if server? && routing_id.isPresent
           message.partCount.times do |index|
             parts << String.from_java_bytes(message.part(index)).b.freeze
           end
           parts.freeze
+        end
+
+
+        def split_routing_id(parts)
+          return [nil, parts] unless server?
+
+          routing_id, *body = parts
+          unless routing_id.is_a?(String) && routing_id.bytesize == 4
+            raise ArgumentError, "SERVER routing ID must be a 4-byte String"
+          end
+          [routing_id.unpack1("N"), body]
+        end
+
+
+        def server?
+          @socket_type.to_sym == :SERVER
         end
 
 
@@ -422,21 +438,31 @@ module OMQ
           apply_duration_option(builder, :heartbeatTimeout, "heartbeat_timeout", @options.heartbeat_timeout)
           apply_reconnect_option(builder)
           apply_keepalive_option(builder)
+          apply_xpub_options(builder)
         end
 
 
-        # nil keeps the OS default.
+        # nil keeps the OS default, for keepalive and each timing knob.
         def apply_keepalive_option(builder)
           case @options.tcp_keepalive
           when true
+            idle     = @options.tcp_keepalive_idle
+            interval = @options.tcp_keepalive_interval
+
             builder.tcpKeepalive(
-              Duration.ofSeconds(@options.tcp_keepalive_idle || KEEPALIVE_IDLE),
-              Duration.ofSeconds(@options.tcp_keepalive_interval || KEEPALIVE_INTERVAL),
-              @options.tcp_keepalive_count || KEEPALIVE_COUNT,
+              idle && Duration.ofSeconds(idle),
+              interval && Duration.ofSeconds(interval),
+              @options.tcp_keepalive_count || -1,
             )
           when false
             builder.tcpKeepaliveOff
           end
+        end
+
+
+        def apply_xpub_options(builder)
+          builder.xpubVerbose(true) if @options.xpub_verbose
+          builder.xpubVerboser(true) if @options.xpub_verboser
         end
 
 
