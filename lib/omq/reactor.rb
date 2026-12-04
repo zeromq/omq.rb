@@ -55,6 +55,7 @@ module OMQ
     @root_task  = nil
     @work_queue = nil
     @lingers    = Hash.new(0) # linger value → count of active sockets
+    @engines    = Set.new     # open Ruby engines on the IO thread
 
 
     class << self
@@ -148,6 +149,25 @@ module OMQ
       end
 
 
+      # Registers an open Ruby engine that runs on the IO thread, so
+      # stopping the IO thread stops it too.
+      #
+      # @param engine [Engine]
+      #
+      def register(engine)
+        @engines << engine
+      end
+
+
+      # Unregisters an engine once it closed.
+      #
+      # @param engine [Engine]
+      #
+      def unregister(engine)
+        @engines.delete(engine)
+      end
+
+
       # Unregisters a socket's linger value.
       #
       # @param seconds [Numeric, nil] linger value
@@ -184,6 +204,7 @@ module OMQ
         @work_queue = nil
         @pid        = nil
         @lingers.clear
+        @engines.clear
       end
 
 
@@ -209,6 +230,7 @@ module OMQ
         @work_queue = nil
         @pid        = nil
         @lingers.clear
+        @engines.clear
       end
 
 
@@ -267,8 +289,9 @@ module OMQ
       #
       # Processes work items dispatched via {.run} while engine
       # tasks (accept loops, pumps, etc.) run as transient children.
-      # On shutdown, stops jobs still blocked so their threads wake up
-      # and the reactor can exit.
+      # On shutdown, stops the engines first, so a thread woken from a
+      # blocked call sees its socket closed, then stops jobs still
+      # blocked so their threads wake up and the reactor can exit.
       #
       # @param ready [Thread::Queue] receives the root task once started
       #
@@ -290,6 +313,7 @@ module OMQ
             end
           ensure
             queue.close
+            @engines.to_a.each(&:stop)
 
             # Jobs enqueued after the stop signal never start.
             while (item = queue.dequeue)

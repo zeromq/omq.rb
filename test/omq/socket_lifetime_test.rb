@@ -82,6 +82,25 @@ class OMQSocketLifetimeTest < Minitest::Spec
     end
 
 
+    it "closes sockets at once after the IO thread stopped" do
+      output, status = run_script(<<~RUBY)
+        rep      = OMQ::REP.bind("ipc://@omq-test-close-after-stop-\#{Process.pid}")
+        receiver = Thread.new { [rep.receive, rep.close] }
+        push     = OMQ::PUSH.connect("tcp://127.0.0.1:1")
+        push << "never sent"
+        Thread.pass until receiver.stop?
+
+        OMQ::Reactor.stop!
+        push.close
+        p [receiver.value, rep.closed?, push.closed?]
+      RUBY
+
+      refute_nil status, "process hung:\n#{output}"
+      assert_predicate status, :success?, output
+      assert_equal "[[nil, nil], true, true]\n", output
+    end
+
+
     it "closes a socket from a signal trap" do
       output, status = run_script(<<~RUBY)
         rep = OMQ::REP.bind("ipc://@omq-test-trap-close-\#{Process.pid}")

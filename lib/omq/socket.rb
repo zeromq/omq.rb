@@ -244,10 +244,19 @@ module OMQ
     # socket-level Async::Barrier — every connection's per-connection
     # barrier is stopped, cancelling every pump.
     #
+    # A socket that is already closed returns at once. That includes
+    # sockets the IO thread stopped when it shut down at exit.
+    #
     # @return [nil]
     #
     def close
+      return if closed?
+
       Reactor.run { @engine.close } # TODO: use timeout?
+      nil
+    rescue SocketClosedError
+      raise unless closed? # the IO thread stopped meanwhile
+
       nil
     end
 

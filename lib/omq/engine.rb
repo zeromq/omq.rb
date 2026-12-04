@@ -538,6 +538,7 @@ module OMQ
 
       if @lifecycle.on_io_thread
         Reactor.untrack_linger(@options.linger)
+        Reactor.unregister(self)
       end
 
       stop_listeners
@@ -561,6 +562,7 @@ module OMQ
 
       if @lifecycle.on_io_thread
         Reactor.untrack_linger(@options.linger)
+        Reactor.unregister(self)
       end
 
       stop_listeners
@@ -596,6 +598,7 @@ module OMQ
 
       return unless task
 
+      Reactor.register(self) if @lifecycle.on_io_thread
       Maintenance.start(@lifecycle.barrier, @options.mechanism)
     end
 

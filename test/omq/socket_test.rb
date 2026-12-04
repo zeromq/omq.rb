@@ -100,6 +100,10 @@ class OMQSocketTest < Minitest::Spec
             self.class.events << [:subscribe, prefix]
           end
 
+          def closed?
+            false
+          end
+
           def close
           end
         end

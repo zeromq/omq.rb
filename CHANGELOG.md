@@ -28,6 +28,10 @@
   task available!`.
 - `#close` works in a signal trap handler (`trap("INT") { socket.close }`).
   It raised `ThreadError: can't be called from trap context`.
+- At exit, the IO thread stops the sockets it runs before it stops, and a
+  later `#close` returns at once. A thread woken from `#receive` at exit got
+  `SocketClosedError` from its `#close`, and a `#close` after the IO thread
+  stopped started a new one and waited out the linger.
 - Exiting with dialed sockets left open no longer logs
   `Async::Task::FinishedError` warnings from reconnects.
 
