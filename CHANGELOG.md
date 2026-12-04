@@ -69,6 +69,12 @@
   reading, such as a PUB with a stuck subscriber, kept the process from
   exiting, even on `SIGTERM`.
 - A peer lost while the socket lingers is redialed.
+- `inproc://` links sockets in different reactors, such as one in a `Sync`
+  block on its own thread and one on the IO thread. The bound side set up
+  the link from the connecting thread, spawning tasks into a reactor that
+  wasn't its own: leaving `Sync` hung and burned CPU, or the IO thread
+  spun and the process ignored `SIGTERM`. A socket made with `parent:` in
+  another thread raises `ThreadError` instead.
 - Exiting with dialed sockets left open no longer logs
   `Async::Task::FinishedError` warnings from reconnects.
 - `GETTING_STARTED.md` said `linger` defaults to 0. It is `Float::INFINITY`,

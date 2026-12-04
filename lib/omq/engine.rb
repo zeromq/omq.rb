@@ -575,10 +575,36 @@ module OMQ
     def close_later
       return unless @lifecycle.open?
 
+      post { close }
+    end
+
+
+    # Runs +block+ in the socket's reactor: at once if that is the
+    # current thread's, else without waiting, in a task of its own.
+    # Lets a peer in another reactor, like an inproc one, hand this
+    # socket a connection.
+    #
+    # @raise [ThreadError] if the socket runs under an explicit
+    #   +parent:+ in another thread, which can't take work
+    #
+    def run_in_reactor(&block)
+      return yield if Thread.current == @lifecycle.reactor_thread
+      return if post(&block)
+
+      raise ThreadError, "#{@socket_type} socket made with parent: in another thread can't be reached from here"
+    end
+
+
+    # Hands +block+ to the socket's reactor without waiting.
+    #
+    # @return [Boolean] false if there is no way in
+    #
+    def post(&block)
       if @lifecycle.on_io_thread
-        Reactor.post { close }
+        Reactor.post(&block)
+        true
       else
-        @lifecycle.request_close
+        @lifecycle.post(&block)
       end
     end
 
@@ -619,9 +645,8 @@ module OMQ
 
       task = @lifecycle.capture_parent_task(
         parent:,
-        annotation:       "#{@socket_type} socket",
-        on_reactor_stop:  method(:stop),
-        on_close_request: method(:close),
+        annotation:      "#{@socket_type} socket",
+        on_reactor_stop: method(:stop),
       )
 
       return unless task

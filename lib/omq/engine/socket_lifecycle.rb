@@ -58,6 +58,11 @@ module OMQ
       attr_reader :on_io_thread
 
 
+      # @return [Thread, nil] the thread whose reactor runs the socket's
+      #   tasks
+      attr_reader :reactor_thread
+
+
       # @return [Async::Barrier] holds every socket-scoped task (connection
       #   supervisors, reconnect loops, heartbeat, monitor, accept loops).
       #   {Engine#stop} and {Engine#close} call +barrier.stop+ to cascade
@@ -77,6 +82,7 @@ module OMQ
         @on_io_thread      = false
         @parent_task       = nil
         @root_commands     = nil
+        @reactor_thread    = nil
         @barrier           = nil
       end
 
@@ -127,20 +133,21 @@ module OMQ
       # @param annotation [String, nil] annotation of a spawned root task
       # @param on_reactor_stop [Proc, nil] called if the reactor stops the
       #   spawned root task while the socket is still open
-      # @param on_close_request [Proc, nil] called in the spawned root
-      #   task on {#request_close}
       # @return [Boolean] true on first-time capture, false if already captured
       #
-      def capture_parent_task(parent: nil, annotation: nil, on_reactor_stop: nil, on_close_request: nil)
+      def capture_parent_task(parent: nil, annotation: nil, on_reactor_stop: nil)
         return false if @parent_task
 
         if parent
-          @parent_task  = parent
+          @parent_task    = parent
+          @reactor_thread = Thread.current
         elsif (task = Async::Task.current?)
-          @parent_task = spawn_root_task(task, annotation, on_reactor_stop, on_close_request)
+          @parent_task    = spawn_root_task(task, annotation, on_reactor_stop)
+          @reactor_thread = Thread.current
         else
-          @parent_task  = Reactor.root_task
-          @on_io_thread = true
+          @parent_task    = Reactor.root_task
+          @reactor_thread = Reactor.thread
+          @on_io_thread   = true
         end
 
         @barrier = Async::Barrier.new(parent: @parent_task)
@@ -173,17 +180,18 @@ module OMQ
       end
 
 
-      # Asks the root task {#capture_parent_task} spawned, if any, to
-      # close the socket. Takes no lock, so it works from any thread and
-      # from a finalizer.
+      # Runs +block+ in a task under the root task {#capture_parent_task}
+      # spawned, if any, without waiting. Takes no lock, so it works from
+      # any thread and from a finalizer.
       #
-      # @return [Boolean] false without a spawned root task
+      # @return [Boolean] false without a spawned root task, or once it
+      #   finished
       #
-      def request_close
+      def post(&block)
         commands = @root_commands
         return false unless commands
 
-        commands.push(:close)
+        commands.push(block)
         true
       rescue Async::Queue::ClosedError
         false
@@ -221,22 +229,22 @@ module OMQ
       # socket spawns tasks for reconnects and new peers. Transient, like
       # every socket task, so it doesn't keep the reactor running.
       #
-      # It waits for commands on a thread-safe queue: +:close+ from
-      # {#request_close}, and +:release+ once the socket closed.
+      # It waits for commands on a thread-safe queue: blocks from {#post},
+      # each run in a task of its own, and +:release+ once the socket
+      # closed.
       #
       # @param task [Async::Task] the current task
       # @param annotation [String, nil]
       # @param on_reactor_stop [Proc, nil]
-      # @param on_close_request [Proc, nil]
       # @return [Async::Task]
       #
-      def spawn_root_task(task, annotation, on_reactor_stop, on_close_request)
+      def spawn_root_task(task, annotation, on_reactor_stop)
         commands       = Async::Queue.new
         @root_commands = commands
 
-        task.async(transient: true, annotation:) do
-          while commands.dequeue == :close
-            on_close_request&.call
+        task.async(transient: true, annotation:) do |root|
+          while (command = commands.dequeue).is_a?(Proc)
+            root.async(annotation: "socket command", &command)
           end
         ensure
           commands.close

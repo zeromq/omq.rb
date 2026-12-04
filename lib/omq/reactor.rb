@@ -80,6 +80,11 @@ module OMQ
       attr_reader :engines
 
 
+      # @return [Thread, nil] the IO thread, once started
+      #
+      attr_reader :thread
+
+
       def native_fiber_scheduler?
         NATIVE_FIBER_SCHEDULER
       end
