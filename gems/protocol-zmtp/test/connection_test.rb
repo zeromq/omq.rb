@@ -326,6 +326,38 @@ class ProtocolZMTPConnectionTest < Minitest::Spec
       end
     end
 
+    describe "#linger_close" do
+      it "stops waiting for a writer blocked on a peer that stopped reading" do
+        Async do |task|
+          server, client, sio, cio = make_pair(server_type: "PAIR", client_type: "PAIR")
+
+          Barrier do |barrier|
+            barrier.async { server.handshake! }
+            barrier.async { client.handshake! }
+          end
+
+          # More than the socket buffers hold, and the server never reads.
+          writer = task.async do
+            client.send_message(["x" * 4_000_000])
+            :sent
+          rescue IOError, SystemCallError => error
+            error
+          end
+          assert client.writing?
+
+          started = Async::Clock.now
+          client.linger_close(0.1)
+
+          assert_operator Async::Clock.now - started, :<, 1
+          assert_kind_of Exception, writer.wait
+        ensure
+          sio&.close
+          cio&.close
+        end
+      end
+    end
+
+
     it "tracks heartbeat timestamps" do
       conn = Connection.new(StringIO.new, socket_type: "PAIR")
       assert_nil conn.last_received_at

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "timeout"
+
 module Protocol
   module ZMTP
     # Manages one ZMTP peer connection over any transport IO.
@@ -426,7 +428,9 @@ module Protocol
       # shuts down the write side, then reads and discards until the
       # peer's EOF or +timeout+. Bytes the peer sends meanwhile, such as
       # a PING, would otherwise make our kernel reset the connection and
-      # discard what it hasn't sent yet.
+      # discard what it hasn't sent yet. A writer blocked on a peer that
+      # stopped reading is waited for until +timeout+ too, then the
+      # socket is shut down under it.
       #
       # @param timeout [Numeric] seconds to wait for the peer's EOF
       # @return [void]
@@ -436,7 +440,7 @@ module Protocol
         raw      = @io.respond_to?(:io) ? @io.io : @io
         deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
 
-        @io.close_write
+        return unless close_write_by(deadline)
 
         loop do
           remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -457,6 +461,38 @@ module Protocol
       end
 
       private
+
+
+      # Flushes and shuts down the write side under the write lock, so it
+      # doesn't interleave with a frame write. Gives up at +deadline+: a
+      # writer blocked on a peer that stopped reading holds the lock, and
+      # so would the flush.
+      #
+      # @param deadline [Float] monotonic clock time
+      # @return [Boolean] false if +deadline+ passed first
+      def close_write_by(deadline)
+        remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        return false unless remaining.positive?
+
+        with_timeout(remaining) do
+          @mutex.synchronize { @io.close_write }
+        end
+
+        true
+      rescue ::Timeout::Error
+        false
+      end
+
+
+      # Runs the block with a timeout that raises +Timeout::Error+, in
+      # the current Async task if there is one.
+      def with_timeout(seconds, &block)
+        if defined?(Async::Task) && (task = Async::Task.current?)
+          task.with_timeout(seconds, ::Timeout::Error, &block)
+        else
+          ::Timeout.timeout(seconds, &block)
+        end
+      end
 
 
       # @return [Boolean] true if +raw+ can't take more bytes right now
