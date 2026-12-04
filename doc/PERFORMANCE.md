@@ -354,19 +354,35 @@ when the part was already binary.
 
 The current contract:
 
-- `Writable#send` coerces non-String parts via `#to_str`, re-tags
-  unfrozen parts to `Encoding::BINARY` in place (a flag flip, not
-  an allocation), and freezes every part plus the array.
+- `Writable#send` coerces non-String parts via `#to_str` and queues
+  a frozen Array of frozen BINARY parts. Parts that already are
+  frozen BINARY Strings go as they are; any other part goes as
+  `part.b.freeze`. A frozen Array of such parts (e.g. a received
+  message being forwarded) goes as it is.
+- The caller's strings and Array are never frozen or re-tagged.
+  `String#b` shares the heap buffer copy-on-write, so large parts
+  aren't copied unless the caller later changes them. Small
+  (embedded) parts cost one small allocation and memcpy.
 - Receivers always see frozen binary-tagged parts: TCP/IPC via
-  `byteslice` plus recv-pump freeze, inproc via `Pipe#send_message`
-  which only allocates a fresh binary copy for the pathological
-  case of a frozen non-BINARY part.
+  `byteslice` plus recv-pump freeze, inproc because the parts
+  `#send` queued already are.
 
-Cost: approximately 20-30 % inproc throughput (the freeze overhead
-on the hot path). TCP/IPC are unaffected because the wire encoding
-already produces binary strings. The trade-off is worth it: mutation
-bugs surface as `FrozenError` instead of silently corrupting a
-shared reference on inproc.
+Up to v0.30.3, `#send` re-tagged and froze the caller's strings and
+Array in place instead. That turned a later change to a sent string
+into a `FrozenError` far from the send, and warned for chilled
+strings (`Symbol#to_s`). Replacing it measured faster, not slower,
+because the new path walks the parts once instead of twice (Ruby
+4.0.6 + YJIT, PUSH/PULL, median of 3):
+
+| Message shape | inproc | tcp, 8 B to 2 KiB |
+|---|---|---|
+| same frozen BINARY String | +14 % | +1 to +4 % |
+| new unfrozen String per send | +10 % | +2 % |
+| same unfrozen String (old code froze it on the first send) | +1 to +5 % | -1 to -2 % |
+| new `[frozen, frozen]` Array per send | +3 to +4 % | -2 to 0 % |
+
+At 128 KiB over TCP, run-to-run spread (up to 12 %) is larger than
+any difference between the two.
 
 
 ## Transport-supplied Connection class (v0.27.0)

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `#send` leaves the caller's strings and Array untouched. Parts that aren't
+  frozen `BINARY` Strings are queued as frozen `String#b` copies, which share
+  the bytes copy-on-write. Chilled strings (`Symbol#to_s`, string literals)
+  no longer warn under `-W:deprecated`, and changing a part after `#send`
+  neither raises `FrozenError` nor changes the queued message.
+- RADIO `#publish` and SERVER/PEER `#send_to` queue frozen `BINARY` parts like
+  `#send` instead of the caller's objects.
+
 ## [0.30.3] - 2026-12-03
 
 ### Fixed
