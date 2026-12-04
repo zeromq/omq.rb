@@ -85,10 +85,10 @@ module OMQ
 
         # @param endpoint [String]
         # @return [Array(String, Integer)]
+        # @raise [ArgumentError] without a port, or with one above 65535
         #
         def parse_endpoint(endpoint)
-          uri = URI.parse(endpoint)
-          [uri.hostname, uri.port]
+          TCP.parse_endpoint(endpoint)
         end
 
 

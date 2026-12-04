@@ -28,6 +28,16 @@
   interval for `heartbeat_timeout`. A `heartbeat_interval` or
   `heartbeat_ttl` of 0 turns it off. Before, `recv_timeout = -1` timed out
   at once, and other values failed later or not at all.
+- A TCP endpoint needs a port, up to 65535, and a connect one other than 0.
+  `bind("tcp://host")` took a free port and `connect("tcp://host")`
+  dialed nothing, without an error.
+- `#connect` no longer resolves the host. Dialing does, and retries a name
+  that doesn't resolve, like libzmq. `#connect` raised
+  `Socket::ResolutionError` for it.
+- `tcp://localhost` binds every address localhost resolves to, `127.0.0.1`
+  and `::1`, and a connect to it goes through the resolver. It meant only
+  `::1` on hosts with IPv6, so peers that resolve localhost to
+  `127.0.0.1`, like libzmq with IPv6 off, were refused.
 - A socket garbage collected while open is closed, in its own reactor, as
   `#close` would. It stayed open, with its connections and tasks, until
   its reactor or the process exited. A socket made with an explicit

@@ -511,7 +511,7 @@ connect so the same endpoint string works on both sides.
 |-----------------------|----------------------------------------|-------------------|
 | `tcp://*:PORT`        | dual-stack wildcard (`0.0.0.0` + `::`) | loopback host     |
 | `tcp://:PORT`         | loopback host                          | loopback host     |
-| `tcp://localhost:PORT`| loopback host                          | loopback host     |
+| `tcp://localhost:PORT`| every address it resolves to (`127.0.0.1` + `::1`) | resolver + Happy Eyeballs |
 | `tcp://127.0.0.1:PORT`| pass-through (IPv4 only)               | pass-through      |
 | `tcp://[::1]:PORT`    | pass-through (IPv6 only)               | pass-through      |
 | `tcp://0.0.0.0:PORT`  | pass-through (IPv4 wildcard only)      | pass-through      |
@@ -532,6 +532,16 @@ families.
 Explicit addresses (`0.0.0.0`, `::`, `127.0.0.1`, `::1`) pass through
 unchanged — use them when you want to opt out of dual-stack and bind
 exactly one family.
+
+**`localhost`** binds every address it resolves to, so a peer reaches it
+whichever one its resolver picks: libzmq, with IPv6 off by default, dials
+`127.0.0.1`.
+
+A TCP endpoint needs a port: `0` or `*` picks a free one on bind, and a
+connect needs a real one. Host names resolve when dialing, like libzmq:
+a name that doesn't resolve yet is retried with the reconnect interval
+(the monitor reports `:connect_retried`), so `#connect` doesn't raise
+for it.
 
 ---
 

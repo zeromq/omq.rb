@@ -91,7 +91,6 @@ class OMQDisconnectTest < Minitest::Spec
         port = TCPServer.open("127.0.0.1", 0) { |s| s.addr[1] }
         pull = OMQ::PULL.new
         uri  = pull.bind("tcp://localhost:#{port}")
-        refute_equal "tcp://localhost:#{port}", uri.to_s
 
         pull.unbind("tcp://localhost:#{port}")
         assert_empty pull.engine.listeners

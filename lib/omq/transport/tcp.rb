@@ -59,39 +59,43 @@ module OMQ
         end
 
 
-        # Validates that the endpoint's host can be resolved.
+        # Checks a connect endpoint's port. Its host is resolved when
+        # dialing, like libzmq: a name that doesn't resolve is retried.
         #
         # @param endpoint [String]
         # @return [void]
+        # @raise [ArgumentError] without a port, or with port 0 or one
+        #   above 65535
         #
         def validate_endpoint!(endpoint)
-          host, _port = parse_endpoint(endpoint)
-          lookup_host = normalize_bind_host(host)
-          Addrinfo.getaddrinfo(lookup_host, nil, nil, :STREAM) if lookup_host
+          _host, port = parse_endpoint(endpoint)
+          raise ArgumentError, "#{endpoint}: can't connect to port 0" if port.zero?
         end
 
 
         # Normalizes the bind host:
-        #   "*"                    → nil (dual-stack wildcard via AI_PASSIVE)
-        #   "" / nil / "localhost" → loopback_host (::1 on IPv6-capable hosts, else 127.0.0.1)
-        #   else                   → unchanged
+        #   "*"      → nil (dual-stack wildcard via AI_PASSIVE)
+        #   "" / nil → loopback_host (::1 on IPv6-capable hosts, else 127.0.0.1)
+        #   else     → unchanged: "localhost" binds every address it
+        #              resolves to, 127.0.0.1 and ::1, so peers that
+        #              resolve it to either reach us
         #
         def normalize_bind_host(host)
           case host
           when "*" then nil
-          when nil, "", "localhost" then loopback_host
+          when nil, "" then loopback_host
           else host
           end
         end
 
 
-        # Normalizes the connect host: "", nil, "*", and "localhost" all
-        # map to the loopback host. Everything else is passed through so
-        # real hostnames still go through the resolver + Happy Eyeballs.
+        # Normalizes the connect host: "", nil and "*" map to the
+        # loopback host. Everything else, "localhost" too, is passed
+        # through so it goes through the resolver + Happy Eyeballs.
         #
         def normalize_connect_host(host)
           case host
-          when nil, "", "*", "localhost" then loopback_host
+          when nil, "", "*" then loopback_host
           else host
           end
         end
@@ -125,10 +129,16 @@ module OMQ
         #
         # @param endpoint [String]
         # @return [Array(String, Integer)]
+        # @raise [ArgumentError] without a port, or with one above 65535
         #
         def parse_endpoint(endpoint)
-          uri = URI.parse(endpoint)
-          [uri.hostname, uri.port]
+          uri  = URI.parse(endpoint)
+          port = uri.port
+
+          raise ArgumentError, "#{endpoint} has no port" unless port
+          raise ArgumentError, "#{endpoint}: port #{port} is above 65535" if port > 65_535
+
+          [uri.hostname, port]
         end
 
 
