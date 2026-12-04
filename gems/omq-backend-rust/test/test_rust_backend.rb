@@ -137,6 +137,77 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
     end
 
 
+    describe "XPUB subscription reports" do
+      # omq-rs 0.3.7 and older, and OMQ.java, report every subscribe and
+      # cancel and reject the verbose options.
+      #
+      def dedup_supported?
+        return false if RUBY_ENGINE == "jruby"
+
+        OMQ.rs(:xpub, xpub_verbose: true).close
+        true
+      rescue ArgumentError
+        false
+      end
+
+
+      def xpub_with(**options)
+        xpub              = OMQ::XPUB.new(backend: BACKEND)
+        xpub.linger       = 0
+        xpub.recv_timeout = 2
+        options.each { |name, value| xpub.public_send("#{name}=", value) }
+        xpub
+      end
+
+
+      it "reports a prefix's first subscribe and last cancel among peers" do
+        skip "omq-rs reports every subscribe and cancel" unless dedup_supported?
+
+        run_backend do
+          xpub     = xpub_with
+          endpoint = "tcp://127.0.0.1:#{bind_port(xpub)}"
+          a        = OMQ::SUB.connect(endpoint)
+          b        = OMQ::SUB.connect(endpoint)
+
+          a.subscribe("news")
+          assert_equal ["\x01news".b], xpub.receive
+          b.subscribe("news")
+          b.subscribe("b")
+          assert_equal ["\x01b".b], xpub.receive
+          a.unsubscribe("news")
+          b.unsubscribe("news")
+          assert_equal ["\x00news".b], xpub.receive
+        ensure
+          a&.close
+          b&.close
+          xpub&.close
+        end
+      end
+
+
+      it "reports every subscribe and cancel with xpub_verboser" do
+        skip "omq-rs lacks xpub_verboser" unless dedup_supported?
+
+        run_backend do
+          xpub     = xpub_with(xpub_verboser: true)
+          endpoint = "tcp://127.0.0.1:#{bind_port(xpub)}"
+
+          a = OMQ::SUB.connect(endpoint, subscribe: "news")
+          assert_equal ["\x01news".b], xpub.receive
+          b = OMQ::SUB.connect(endpoint, subscribe: "news")
+          assert_equal ["\x01news".b], xpub.receive
+
+          a.unsubscribe("news")
+          assert_equal ["\x00news".b], xpub.receive
+        ensure
+          a&.close
+          b&.close
+          xpub&.close
+        end
+      end
+    end
+
+
     describe "receive lifecycle" do
       it "honors recv_timeout before bind or connect" do
         run_backend do
