@@ -318,6 +318,7 @@ module OMQ
         h["rcvbuf"]             = @options.rcvbuf
         h["on_mute"]            = @options.on_mute.to_s
         h.merge!(@compression_options)
+        extract_keepalive(h)
 
         ri = @options.reconnect_interval
         if ri.is_a?(Range)
@@ -330,6 +331,19 @@ module OMQ
         extract_mechanism(h)
 
         h
+      end
+
+
+      # Only an explicit +tcp_keepalive+ reaches omq-rs; nil keeps the OS
+      # default.
+      #
+      def extract_keepalive(h)
+        return if @options.tcp_keepalive.nil?
+
+        h["tcp_keepalive"]          = @options.tcp_keepalive
+        h["tcp_keepalive_idle"]     = @options.tcp_keepalive_idle
+        h["tcp_keepalive_interval"] = @options.tcp_keepalive_interval
+        h["tcp_keepalive_count"]    = @options.tcp_keepalive_count
       end
 
 

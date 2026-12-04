@@ -77,6 +77,12 @@ module OMQ
         POLL_SECONDS = 0.005
         POLL_DURATION = Duration.ofMillis((POLL_SECONDS * 1000).to_i)
 
+        # Linux's keepalive defaults, for knobs left unset when keepalive is
+        # on, as omq-rs uses them.
+        KEEPALIVE_IDLE     = 7200
+        KEEPALIVE_INTERVAL = 75
+        KEEPALIVE_COUNT    = 9
+
         attr_reader :options, :connections, :routing, :socket_type
         attr_reader :peer_connected, :all_peers_gone, :parent_task
         attr_reader :on_io_thread
@@ -415,6 +421,22 @@ module OMQ
           apply_duration_option(builder, :heartbeatTtl, "heartbeat_ttl", @options.heartbeat_ttl)
           apply_duration_option(builder, :heartbeatTimeout, "heartbeat_timeout", @options.heartbeat_timeout)
           apply_reconnect_option(builder)
+          apply_keepalive_option(builder)
+        end
+
+
+        # nil keeps the OS default.
+        def apply_keepalive_option(builder)
+          case @options.tcp_keepalive
+          when true
+            builder.tcpKeepalive(
+              Duration.ofSeconds(@options.tcp_keepalive_idle || KEEPALIVE_IDLE),
+              Duration.ofSeconds(@options.tcp_keepalive_interval || KEEPALIVE_INTERVAL),
+              @options.tcp_keepalive_count || KEEPALIVE_COUNT,
+            )
+          when false
+            builder.tcpKeepaliveOff
+          end
         end
 
 

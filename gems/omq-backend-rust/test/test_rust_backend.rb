@@ -80,6 +80,63 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
     end
 
 
+    describe "TCP keepalive" do
+      # The timer of the established connection to +port+, from
+      # /proc/net/tcp: its kind (2 is keepalive) and seconds left.
+      #
+      def tcp_timer(port)
+        File.foreach("/proc/net/tcp") do |line|
+          fields = line.split
+          next unless fields[2].end_with?(format(":%04X", port)) && fields[3] == "01"
+
+          kind, ticks = fields[5].split(":")
+          return [kind.to_i(16), ticks.to_i(16) / 100.0]
+        end
+
+        nil
+      end
+
+
+      # omq-rs 0.3.7 and older reject the keepalive options.
+      #
+      def keepalive_supported?
+        return true if RUBY_ENGINE == "jruby"
+
+        OMQ.rs(:pull, tcp_keepalive: true).close
+        true
+      rescue ArgumentError
+        false
+      end
+
+
+      it "applies tcp_keepalive to TCP connections" do
+        skip "needs /proc/net/tcp" unless File.exist?("/proc/net/tcp")
+        skip "omq-rs lacks tcp_keepalive" unless keepalive_supported?
+
+        run_backend do
+          pull                    = OMQ::PULL.new(backend: BACKEND)
+          push                    = OMQ::PUSH.new(backend: BACKEND)
+          pull.linger             = 0
+          push.linger             = 0
+          push.tcp_keepalive      = true
+          push.tcp_keepalive_idle = 30
+          port                    = bind_port(pull)
+
+          push.connect("tcp://127.0.0.1:#{port}")
+          push << "x"
+          pull.receive
+          kind, seconds = tcp_timer(port)
+
+          assert_equal 2, kind
+          assert_operator seconds, :<=, 30
+        ensure
+          push&.close
+          pull&.close
+        end
+      end
+    end
+
+
     describe "receive lifecycle" do
       it "honors recv_timeout before bind or connect" do
         run_backend do

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `tcp_keepalive`, `tcp_keepalive_idle`, `tcp_keepalive_interval` and
+  `tcp_keepalive_count` reach the Rust socket. On MRI they need an omq-rs
+  release with these options. Unset timing options take Linux's defaults
+  (7200 s idle, 75 s interval, 9 probes) instead of the OS's.
+
 ### Fixed
 
 - `#wait_readable(timeout)` waits until a message can be received and keeps
