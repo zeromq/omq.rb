@@ -328,7 +328,7 @@ class ProtocolZMTPConnectionTest < Minitest::Spec
 
     describe "#linger_close" do
       it "stops waiting for a writer blocked on a peer that stopped reading" do
-        Async do |task|
+        Async do
           server, client, sio, cio = make_pair(server_type: "PAIR", client_type: "PAIR")
 
           Barrier do |barrier|
@@ -337,20 +337,24 @@ class ProtocolZMTPConnectionTest < Minitest::Spec
           end
 
           # More than the socket buffers hold, and the server never reads.
-          writer = task.async do
+          # A thread, not a fiber: before Ruby 4.0, closing an IO wakes a
+          # thread blocked on it, but not a fiber waiting on it in the
+          # scheduler.
+          writer = Thread.new do
             client.send_message(["x" * 4_000_000])
             :sent
           rescue IOError, SystemCallError => error
             error
           end
-          assert client.writing?
+          sleep 0.001 until client.writing?
 
           started = Async::Clock.now
           client.linger_close(0.1)
 
           assert_operator Async::Clock.now - started, :<, 1
-          assert_kind_of Exception, writer.wait
+          assert_kind_of Exception, writer.value
         ensure
+          writer&.kill
           sio&.close
           cio&.close
         end
