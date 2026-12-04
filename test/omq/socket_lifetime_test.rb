@@ -1,0 +1,85 @@
+# frozen_string_literal: true
+
+require_relative "../test_helper"
+
+class OMQSocketLifetimeTest < Minitest::Spec
+  describe "a socket made in a task that finishes" do
+    it "reconnects after that task finished" do
+      Async do |task|
+        pull = OMQ::PULL.new
+        port = pull.bind("tcp://127.0.0.1:0").port
+
+        push = task.async do
+          OMQ::PUSH.new.tap do |s|
+            s.linger             = 0
+            s.reconnect_interval = RECONNECT_INTERVAL
+            s.connect("tcp://127.0.0.1:#{port}")
+          end
+        end.wait
+
+        push << "first"
+        assert_equal ["first"], pull.receive
+
+        pull.close
+        pull = OMQ::PULL.new
+        pull.bind("tcp://127.0.0.1:#{port}")
+
+        push << "second"
+        assert_equal ["second"], pull.receive
+      ensure
+        push&.close
+        pull&.close
+      end
+    end
+
+
+    it "accepts peers after that task finished" do
+      Async do |task|
+        pull, port = task.async do
+          socket = OMQ::PULL.new
+          [socket, socket.bind("tcp://127.0.0.1:0").port]
+        end.wait
+
+        push = OMQ::PUSH.connect("tcp://127.0.0.1:#{port}").tap { |s| s.linger = 0 }
+        push << "hello"
+        assert_equal ["hello"], pull.receive
+      ensure
+        push&.close
+        pull&.close
+      end
+    end
+  end
+
+
+  describe "a socket whose reactor exits" do
+    it "is closed" do
+      pull = nil
+      Sync do
+        pull = OMQ::PULL.new
+        pull.bind("tcp://127.0.0.1:0")
+      end
+
+      assert_predicate pull, :closed?
+      assert_nil pull.receive
+      assert_raises(OMQ::SocketClosedError) { pull.bind("tcp://127.0.0.1:0") }
+    end
+  end
+
+
+  describe "outside Async" do
+    it "logs no reconnect failures at exit with sockets left open" do
+      output, status = run_script(<<~RUBY)
+        pull = OMQ::PULL.new
+        port = pull.bind("tcp://127.0.0.1:0").port
+        push = OMQ::PUSH.connect("tcp://127.0.0.1:\#{port}")
+        push << "x"
+        pull.receive
+      RUBY
+
+      refute_nil status, "process hung:\n#{output}"
+      assert_predicate status, :success?, output
+      assert_equal "", output
+    end
+
+  end
+end

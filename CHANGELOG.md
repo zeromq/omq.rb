@@ -12,6 +12,20 @@
 - RADIO `#publish` and SERVER/PEER `#send_to` queue frozen `BINARY` parts like
   `#send` instead of the caller's objects.
 
+### Fixed
+
+- A socket made inside Async keeps working after the task that made it
+  finishes, such as a short-lived task, a request handler or a nested `Sync`
+  block. Its tasks now run under a transient socket task that lives until
+  the socket closes. Before, its next reconnect or accepted peer raised
+  `SocketDeadError` ("Cannot create child task within a task that has
+  finished execution").
+- A socket whose Async reactor exits is closed: `#receive` returns `nil` and
+  `#send` raises `SocketClosedError`. It stayed open, and `#receive` blocked
+  forever.
+- Exiting with dialed sockets left open no longer logs
+  `Async::Task::FinishedError` warnings from reconnects.
+
 ## [0.30.3] - 2026-12-03
 
 ### Fixed

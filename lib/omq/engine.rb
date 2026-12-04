@@ -370,7 +370,7 @@ module OMQ
     def redials?(endpoint)
       return false unless endpoint && @dialers.key?(endpoint)
 
-      @lifecycle.open? && @lifecycle.reconnect_enabled
+      @lifecycle.open? && @lifecycle.reconnect_enabled && !@lifecycle.parent_finished?
     end
 
 
@@ -587,7 +587,12 @@ module OMQ
     def capture_parent_task(parent: nil)
       raise_if_closed!
 
-      task = @lifecycle.capture_parent_task(parent: parent, linger: @options.linger)
+      task = @lifecycle.capture_parent_task(
+        parent:,
+        linger:          @options.linger,
+        annotation:      "#{@socket_type} socket",
+        on_reactor_stop: method(:stop),
+      )
 
       return unless task
 
@@ -765,6 +770,7 @@ module OMQ
     #
     def tear_down_barrier
       @lifecycle.barrier&.stop
+      @lifecycle.release_root_task
     end
 
 

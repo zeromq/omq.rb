@@ -50,12 +50,18 @@ queues.
 ## Task tree
 
 A new socket spawns nothing. The first `#bind` or `#connect` captures the
-parent (the current task, the `Reactor` root, or the `parent:` kwarg: any
-object with `#async`) and creates the socket barrier under it.
+parent and creates the socket barrier under it. The parent is the `parent:`
+kwarg (any object with `#async`), the `Reactor` root outside Async, or else
+a new socket task: a transient child of the current task that lives until
+the socket closes. The task that made the socket may finish first, but Async
+can't spawn under a finished task, and the socket spawns tasks for
+reconnects and new peers. If the reactor stops the socket task, the socket
+stops and reads as closed.
 
 ```
-parent task
+parent                        socket task, Reactor root or parent:
 +-- socket barrier            SocketLifecycle#barrier
+OLD
     |-- accept loops          one per listener
     |-- mechanism maintenance
     |-- conn tasks            accepted connections: handshake, wait until done
