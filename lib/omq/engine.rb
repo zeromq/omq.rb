@@ -579,6 +579,20 @@ module OMQ
     end
 
 
+    # Marks a socket the IO thread ran before a fork as dead in the
+    # child: its tasks and connections belong to the parent's reactor,
+    # which the child doesn't have. Touches none of them, since shutting
+    # a connection down would cut the parent's too. Sends and receives
+    # raise {SocketDeadError}, and {#close} does nothing.
+    #
+    # @param parent [Integer] the parent's pid
+    #
+    def forked!(parent)
+      @fatal_error = SocketDeadError.new("#{@socket_type} socket was made before fork, in process #{parent}; make sockets after fork")
+      @lifecycle.force_close! unless @lifecycle.closed?
+    end
+
+
     # Runs +block+ in the socket's reactor: at once if that is the
     # current thread's, else without waiting, in a task of its own.
     # Lets a peer in another reactor, like an inproc one, hand this
@@ -918,6 +932,7 @@ module OMQ
     def raise_if_closed!
       return if @lifecycle.alive?
 
+      raise @fatal_error if @fatal_error
       raise SocketClosedError, "#{@socket_type} socket is closed"
     end
 

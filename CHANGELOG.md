@@ -75,6 +75,10 @@
   wasn't its own: leaving `Sync` hung and burned CPU, or the IO thread
   spun and the process ignored `SIGTERM`. A socket made with `parent:` in
   another thread raises `ThreadError` instead.
+- A socket made before `fork` raises `SocketDeadError` in the child when it
+  sends or receives, and its `#close` does nothing there. Sends went
+  nowhere and receives hung, and closing it could shut down the parent's
+  connections.
 - Exiting with dialed sockets left open no longer logs
   `Async::Task::FinishedError` warnings from reconnects.
 - `GETTING_STARTED.md` said `linger` defaults to 0. It is `Float::INFINITY`,

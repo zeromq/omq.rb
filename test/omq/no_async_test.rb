@@ -71,5 +71,49 @@ class OMQNoAsyncTest < Minitest::Spec
       reader&.close
       writer&.close
     end
+
+
+    it "raises in a forked child for a socket made before fork" do
+      pull = OMQ::PULL.new
+      port = pull.bind("tcp://127.0.0.1:0").port
+      push = OMQ::PUSH.connect("tcp://127.0.0.1:#{port}")
+      push << "before"
+      assert_equal ["before"], pull.receive
+
+      reader, writer = IO.pipe
+      pid = fork do
+        reader.close
+
+        result = begin
+          push << "child"
+          "sent"
+        rescue OMQ::SocketDeadError => error
+          error.message[/fork/] ? "dead" : error.message
+        end
+
+        push.close
+        writer.write("#{result} #{push.closed?}")
+        writer.close
+        exit! 0
+      end
+
+      writer.close
+      result = Timeout.timeout(2) { reader.read }
+      Process.wait(pid)
+      assert_equal "dead true", result
+
+      # The child left the parent's connection alone.
+      push << "after"
+      assert_equal ["after"], pull.receive
+    rescue Timeout::Error
+      Process.kill("KILL", pid) rescue nil
+      Process.wait(pid) rescue nil
+      flunk "child hung on a socket made before fork"
+    ensure
+      reader&.close
+      writer&.close
+      push&.close
+      pull&.close
+    end
   end
 end

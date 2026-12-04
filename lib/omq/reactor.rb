@@ -272,6 +272,9 @@ module OMQ
 
 
       def reset_after_fork
+        parent = @pid
+        @engines.each { |engine| engine.forked!(parent) }
+
         @mutex      = Mutex.new
         @thread     = nil
         @root_task  = nil
