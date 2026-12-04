@@ -23,6 +23,9 @@
 - A socket whose Async reactor exits is closed: `#receive` returns `nil` and
   `#send` raises `SocketClosedError`. It stayed open, and `#receive` blocked
   forever.
+- `#receive` and `#send` with `recv_timeout` or `send_timeout` work from a
+  thread outside the socket's reactor. They raised `RuntimeError: No async
+  task available!`.
 - Exiting with dialed sockets left open no longer logs
   `Async::Task::FinishedError` warnings from reconnects.
 

@@ -75,6 +75,52 @@ class OMQTimeoutTest < Minitest::Spec
     end
   end
 
+
+  describe "timeouts in a thread outside the socket's reactor" do
+    before { OMQ::Transport::Inproc.reset! }
+
+    it "times out a receive" do
+      Async do
+        pull = OMQ::PULL.new(nil, recv_timeout: 0.02)
+        pull.bind("ruby://timeout-foreign-recv")
+
+        result = Thread.new { pull.receive rescue $! }.value
+        assert_kind_of IO::TimeoutError, result
+      ensure
+        pull&.close
+      end
+    end
+
+
+    it "receives a message within the timeout" do
+      Async do
+        pull = OMQ::PULL.new(nil, recv_timeout: 1)
+        pull.bind("ruby://timeout-foreign-recv-ok")
+        push = OMQ::PUSH.connect("ruby://timeout-foreign-recv-ok")
+
+        push << "hello"
+        assert_equal ["hello"], Thread.new { pull.receive }.value
+      ensure
+        push&.close
+        pull&.close
+      end
+    end
+
+
+    it "times out a send at the HWM" do
+      Async do
+        push = OMQ::PUSH.new(nil, send_hwm: 1, send_timeout: 0.02, linger: 0)
+        push.bind("ipc://@omq-test-foreign-send-timeout")
+
+        result = Thread.new { 2.times { push << "fill" } rescue $! }.value
+        assert_kind_of IO::TimeoutError, result
+      ensure
+        push&.close
+      end
+    end
+  end
+
+
   describe "recv_timeout on other socket types" do
     before { OMQ::Transport::Inproc.reset! }
 

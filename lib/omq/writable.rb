@@ -30,14 +30,10 @@ module OMQ
     def send(message)
       parts = frozen_parts(message)
 
-      if @engine.on_io_thread?
-        Reactor.run(timeout: @options.write_timeout) { @engine.enqueue_send(parts) }
-      elsif (timeout = @options.write_timeout)
-        if Reactor.native_fiber_scheduler?
-          Async::Task.current.with_timeout(timeout, IO::TimeoutError) { @engine.enqueue_send(parts) }
-        else
-          Reactor.run(timeout:) { @engine.enqueue_send(parts) }
-        end
+      timeout = @options.write_timeout
+
+      if timeout || @engine.on_io_thread?
+        Reactor.run(timeout:) { @engine.enqueue_send(parts) }
       else
         @engine.enqueue_send(parts)
       end
