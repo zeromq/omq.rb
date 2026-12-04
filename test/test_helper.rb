@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "rbconfig"
 require "omq"
 require "async"
 require_relative "async_spec"
@@ -64,4 +65,29 @@ def wait_connected(*sockets, timeout: 2)
   end
 ensure
   barrier&.stop
+end
+
+
+# Runs +script+ in a fresh Ruby process with OMQ loaded. Output is
+# stdout and stderr together.
+#
+# @return [Array(String, Process::Status, nil)] output and exit status
+#   (nil if the process didn't exit within +timeout+)
+def run_script(script, timeout: 5)
+  lib            = File.expand_path("../lib", __dir__)
+  reader, writer = IO.pipe
+  pid            = Process.spawn(RbConfig.ruby, "-W:no-experimental", "-I", lib, "-romq", "-e", script, out: writer, err: writer)
+  writer.close
+  waiter = Process.detach(pid)
+
+  unless waiter.join(timeout)
+    Process.kill(:KILL, pid)
+    waiter.join
+    return [reader.read, nil]
+  end
+
+  [reader.read, waiter.value]
+ensure
+  reader&.close
+  writer&.close unless writer&.closed?
 end

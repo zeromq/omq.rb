@@ -1,35 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
-require "rbconfig"
 
 class OMQReactorAbandonTest < Minitest::Spec
-  LIB_DIR = File.expand_path("../../lib", __dir__)
-
-
-  # Runs +script+ in a fresh Ruby process with OMQ loaded.
-  #
-  # @return [Array(String, Process::Status, nil)] output and exit status
-  #   (nil if the process didn't exit within +timeout+)
-  def run_script(script, timeout: 5)
-    reader, writer = IO.pipe
-    pid    = Process.spawn(RbConfig.ruby, "-I", LIB_DIR, "-romq", "-e", script, out: writer, err: writer)
-    writer.close
-    waiter = Process.detach(pid)
-
-    unless waiter.join(timeout)
-      Process.kill(:KILL, pid)
-      waiter.join
-      return [reader.read, nil]
-    end
-
-    [reader.read, waiter.value]
-  ensure
-    reader&.close
-    writer&.close unless writer&.closed?
-  end
-
-
   describe "non-Async receive interrupted by another thread" do
     before { OMQ::Transport::Inproc.reset! }
 
