@@ -101,6 +101,7 @@ class OMQReactorAbandonTest < Minitest::Spec
 
     it "wakes a blocked receiver with nil and a blocked sender with SocketClosedError" do
       output, status = run_script(<<~RUBY)
+        OMQ::Engine.exit_linger = 0 # don't wait for a peer that never comes
         pull = OMQ::PULL.new
         pull.bind("tcp://127.0.0.1:0")
         push = OMQ::PUSH.new

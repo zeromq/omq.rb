@@ -101,6 +101,57 @@ class OMQLingerTest < Minitest::Spec
     end
 
 
+    it "ends a linger held up by a send blocked on a peer that stopped reading" do
+      Async do |task|
+        server = TCPServer.new("127.0.0.1", 0)
+        port   = server.addr[1]
+
+        # A peer that completes the handshake and then never reads.
+        accepted = Async::Promise.new
+        task.async do
+          sock = server.accept
+          conn = Protocol::ZMTP::Connection.new(IO::Stream::Buffered.wrap(sock), socket_type: "PULL", as_server: true)
+          conn.handshake!
+          accepted.resolve(sock)
+        end
+
+        push = OMQ::PUSH.new(linger: 0.1)
+        push.connect("tcp://127.0.0.1:#{port}")
+        push.peer_connected.wait
+        peer = accepted.wait
+
+        sent  = 0
+        flood = task.async do
+          loop do
+            push << "x" * 65_536
+            sent += 1
+          end
+        end
+
+        # Stop once the flood blocks on the full socket.
+        last = -1
+        until sent == last
+          last = sent
+          sleep 0.01
+        end
+        flood.stop
+
+        raw = push.engine.connections.values.first.conn.io.io
+        push.close
+        push.engine.linger_task&.wait
+
+        # The linger ran out with the send still blocked; the socket is
+        # closed under it.
+        sleep 0.01 until raw.closed?
+        assert raw.closed?
+      ensure
+        flood&.stop
+        peer&.close
+        server&.close
+      end
+    end
+
+
     it "drains send queue before closing when linger > 0" do
       Async do
         pull = OMQ::PULL.new
@@ -230,19 +281,23 @@ class OMQLingerTest < Minitest::Spec
         n.times { |i| push.send(["#{i}:#{payload}"]) }
         push.close
 
-        # Collect from both pulls — every message must arrive.
+        # Collect from both pulls — every message must arrive. The
+        # barrier is stopped from here: a barrier task that stopped it
+        # would raise before stopping the tasks after it.
         received = []
+        all      = Async::Promise.new
         barrier  = Async::Barrier.new
         [pull_a, pull_b].each do |pull|
           barrier.async do
             loop do
               msg = pull.receive
               received << msg.first.split(":").first.to_i
-              barrier.stop if received.size >= n
+              all.resolve(true) if received.size >= n
             end
           end
         end
-        barrier.wait
+        all.wait
+        barrier.stop
 
         assert_equal n, received.size, "expected all #{n} messages delivered, got #{received.size}"
       ensure
@@ -252,10 +307,8 @@ class OMQLingerTest < Minitest::Spec
     end
 
     it "aborts drain cleanly when the close task is stopped mid-linger" do
-      # Regression: drain_send_queues used to propagate Async::Stop out of
-      # close when the enclosing task was cancelled, leaving teardown
-      # half-done. It now rescues Async::Stop so close can finish the
-      # rest of its teardown.
+      # The linger task runs under the task that called #close. Stopping
+      # that task ends the drain, and the linger task finishes teardown.
       Async do
         # No peer — the message sits in the send queue forever, so
         # drain_send_queues would otherwise spin until linger expires.
@@ -271,9 +324,10 @@ class OMQLingerTest < Minitest::Spec
           closer.wait
         end
 
-        # Stop should unblock the drain immediately rather than hanging
-        # on Float::INFINITY linger, and must not propagate out.
+        # Stop should end the drain immediately rather than hanging on
+        # Float::INFINITY linger, and must not propagate out.
         assert_operator elapsed, :<, 0.1
+        assert_predicate push.engine, :torn_down?
       end
     end
 
@@ -327,6 +381,101 @@ class OMQLingerTest < Minitest::Spec
         assert_equal (0...2000).to_a, received
         closing.wait
       ensure
+        pull&.close
+      end
+    end
+
+
+    it "returns from #close at once and drains in the background" do
+      Async do
+        port = TCPServer.open("127.0.0.1", 0) { |server| server.addr[1] }
+
+        push = OMQ::PUSH.new.tap { |s| s.linger = 5 }
+        push.reconnect_interval = RECONNECT_INTERVAL
+        push.connect("tcp://127.0.0.1:#{port}") # nobody binds yet
+        push << "queued"
+
+        elapsed = Async::Clock.measure { push.close }
+        assert_operator elapsed, :<, 0.1
+        assert_predicate push, :closed?
+        assert_raises(OMQ::SocketClosedError) { push << "late" }
+        refute_nil push.engine.linger_task
+
+        pull = OMQ::PULL.bind("tcp://127.0.0.1:#{port}")
+        assert_equal ["queued"], pull.receive
+        push.engine.linger_task&.wait
+        assert_predicate push.engine, :torn_down?
+      ensure
+        pull&.close
+      end
+    end
+
+
+    it "wakes a receive blocked when the socket starts lingering" do
+      Async do |task|
+        port = TCPServer.open("127.0.0.1", 0) { |server| server.addr[1] }
+
+        dealer = OMQ::DEALER.new(linger: 5)
+        dealer.connect("tcp://127.0.0.1:#{port}") # nobody binds
+        dealer << "queued"
+
+        receiver = task.async { dealer.receive }
+        task.yield
+        dealer.close
+
+        assert_nil receiver.wait
+        refute_nil dealer.engine.linger_task
+      ensure
+        dealer&.stop
+      end
+    end
+
+
+    it "redials a peer lost while lingering" do
+      Async do |task|
+        server = TCPServer.new("127.0.0.1", 0)
+        port   = server.addr[1]
+
+        # A peer that completes the handshake and then never reads.
+        accepted = Async::Promise.new
+        task.async do
+          sock = server.accept
+          conn = Protocol::ZMTP::Connection.new(IO::Stream::Buffered.wrap(sock), socket_type: "PULL", as_server: true)
+          conn.handshake!
+          accepted.resolve(sock)
+        end
+
+        push = OMQ::PUSH.new(send_hwm: 10, linger: 5)
+        push.reconnect_interval = RECONNECT_INTERVAL
+        push.connect("tcp://127.0.0.1:#{port}")
+        peer = accepted.wait
+
+        # Fill the socket buffers and the send queue: stop once the
+        # flood blocks.
+        sent  = 0
+        flood = task.async do
+          loop do
+            push << "x" * 65_536
+            sent += 1
+          end
+        end
+
+        last = -1
+        until sent == last
+          last = sent
+          sleep 0.01
+        end
+        flood.stop
+
+        push.close
+        peer.close
+        server.close
+
+        pull = OMQ::PULL.bind("tcp://127.0.0.1:#{port}")
+        pull.recv_timeout = 0.5
+        refute_nil pull.receive
+      ensure
+        flood&.stop
         pull&.close
       end
     end

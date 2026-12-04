@@ -20,21 +20,22 @@ class OMQNoAsyncTest < Minitest::Spec
     end
 
 
-    it "unregisters linger when a socket is closed before shutdown" do
-      # skip 'non-Async seems broken'
+    it "unregisters a socket from the IO thread once it closed" do
       a = OMQ::PUSH.new.tap { |s| s.linger = 0 }
       b = OMQ::PUSH.new.tap { |s| s.linger = 0 }
       a.bind("tcp://127.0.0.1:0")
       b.bind("tcp://127.0.0.1:0")
 
-      lingers = OMQ::Reactor.lingers
-      assert_equal 2, lingers[0]
+      engines = OMQ::Reactor.engines
+      assert_includes engines, a.engine
+      assert_includes engines, b.engine
 
       a.close
-      assert_equal 1, lingers[0]
+      refute_includes engines, a.engine
+      assert_includes engines, b.engine
 
       b.close
-      assert_equal 0, lingers.fetch(0, 0)
+      refute_includes engines, b.engine
     ensure
       a&.close
       b&.close

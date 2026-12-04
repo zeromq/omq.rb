@@ -83,8 +83,8 @@ OLD
   stop the barrier without cancelling itself.
 - The reaper reads from write-only connections, so a dead peer is noticed
   before the next send.
-- All tasks are transient. During linger, `#close` blocks in the caller's
-  fiber, which keeps the reactor alive.
+- All tasks are transient but the linger task `#close` spawns, which keeps
+  the reactor alive while queued messages go out.
 
 ## Connection lifecycle
 
@@ -145,20 +145,31 @@ Received parts are frozen binary strings.
 
 ## Close and linger
 
-`#close`:
+`#close` returns at once, like libzmq's `zmq_close`:
 
-1. Stops listeners if any peer is connected.
-2. Drains send queues for up to `linger` (default forever, like libzmq). With
-   no peer yet, listeners stay open so a late peer still gets the queue.
+1. Marks the socket closed: `#send` raises `OMQ::SocketClosedError`, and
+   `#receive` returns nil, blocked ones too. Stops listeners if any peer is
+   connected.
+2. With messages queued and a `linger` above 0, a linger task drains the send
+   queues for up to `linger` (default forever, like libzmq). Dialers keep
+   redialing, and with no peer yet, listeners stay open, so a late peer still
+   gets the queue. The linger task isn't transient, so the reactor waits for
+   it. Once the reactor exits (the IO thread at process exit, or the Async
+   block that closed the socket returned), an infinite linger lasts
+   `OMQ::Engine.exit_linger` (5 s) more.
 3. Stops listeners and the socket barrier. A TCP or IPC connection then
    shuts down its write side and reads until the peer closes too, for the
    rest of the linger (10 s without a limit): bytes the peer sends to a
-   closed socket would reset it and discard unsent output.
-4. Closes routing queues: blocked and later `#receive` calls return nil,
-   `#send` raises `OMQ::SocketClosedError`.
+   closed socket would reset it and discard unsent output. A send blocked
+   on a peer that stopped reading ends then too: the socket is shut down
+   under it.
+4. Closes routing queues: senders blocked at HWM raise
+   `OMQ::SocketClosedError`.
 5. Emits `:closed` and closes the monitor queue.
 
-`#stop` does the same without the drain.
+`#stop` does the same without the drain, and cuts a running one short. At
+exit, the IO thread closes the sockets still open like `#close`, so what
+they queued still goes out.
 
 ## Reconnect
 

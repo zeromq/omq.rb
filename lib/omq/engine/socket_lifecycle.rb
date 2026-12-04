@@ -124,14 +124,12 @@ module OMQ
       # under the caller's tree.
       #
       # @param parent [#async, nil] optional Async parent
-      # @param linger [Numeric, nil] used to register the Reactor linger slot
-      #   when falling back to the IO thread
       # @param annotation [String, nil] annotation of a spawned root task
       # @param on_reactor_stop [Proc, nil] called if the reactor stops the
       #   spawned root task while the socket is still open
       # @return [Boolean] true on first-time capture, false if already captured
       #
-      def capture_parent_task(parent: nil, linger:, annotation: nil, on_reactor_stop: nil)
+      def capture_parent_task(parent: nil, annotation: nil, on_reactor_stop: nil)
         return false if @parent_task
 
         if parent
@@ -141,7 +139,6 @@ module OMQ
         else
           @parent_task  = Reactor.root_task
           @on_io_thread = true
-          Reactor.track_linger(linger)
         end
 
         @barrier = Async::Barrier.new(parent: @parent_task)
@@ -174,9 +171,9 @@ module OMQ
       end
 
 
-      # Hard close from any alive state — used by {Engine#stop}'s crash
-      # path, which skips the linger drain. Goes `:open → :closed`
-      # directly when needed.
+      # Hard close from any state but closed — used by {Engine#stop}'s
+      # crash path, which skips or cuts short the linger drain. Goes
+      # `:open → :closed` or `:closing → :closed` directly.
       def force_close!
         transition!(:closed)
       end

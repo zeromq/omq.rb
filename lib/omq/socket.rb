@@ -239,13 +239,16 @@ module OMQ
     end
 
 
-    # Closes the socket and releases all resources. Drains pending sends
-    # up to +linger+ seconds, then cascades teardown through the
-    # socket-level Async::Barrier — every connection's per-connection
-    # barrier is stopped, cancelling every pump.
+    # Closes the socket and returns at once, like libzmq's zmq_close:
+    # sends raise and receives return nil from now on. Messages still
+    # queued go out in the background for up to +linger+ seconds
+    # (forever by default), then every connection and task stops. The
+    # reactor waits for that, but once it exits (the IO thread at
+    # process exit, or the Async block that closed the socket) an
+    # infinite linger lasts {Engine.exit_linger} more.
     #
     # A socket that is already closed returns at once. That includes
-    # sockets the IO thread stopped when it shut down at exit.
+    # sockets the IO thread closed when it shut down at exit.
     #
     # @return [nil]
     #
@@ -267,9 +270,10 @@ module OMQ
     end
 
 
-    # Immediate hard stop. Skips the linger drain and cascades teardown
-    # through the socket-level Async::Barrier. Intended for crash-path
-    # cleanup or when the caller already knows no pending sends matter.
+    # Immediate hard stop. Skips the linger drain, or cuts one after
+    # {#close} short, and cascades teardown through the socket-level
+    # Async::Barrier. Intended for crash-path cleanup or when the caller
+    # already knows no pending sends matter.
     #
     # @return [nil]
     #

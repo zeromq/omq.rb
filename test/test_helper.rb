@@ -71,6 +71,8 @@ end
 # Runs +script+ in a fresh Ruby process with OMQ loaded. Output is
 # stdout and stderr together.
 #
+# @yieldparam output [IO] the output while the script runs, if a block
+#   is given; what the block doesn't read is returned
 # @return [Array(String, Process::Status, nil)] output and exit status
 #   (nil if the process didn't exit within +timeout+)
 def run_script(script, timeout: 5)
@@ -79,6 +81,8 @@ def run_script(script, timeout: 5)
   pid            = Process.spawn(RbConfig.ruby, "-W:no-experimental", "-I", lib, "-romq", "-e", script, out: writer, err: writer)
   writer.close
   waiter = Process.detach(pid)
+
+  yield reader if block_given?
 
   unless waiter.join(timeout)
     Process.kill(:KILL, pid)

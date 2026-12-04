@@ -25,7 +25,7 @@ class OMQEngineSocketLifecycleTest < Minitest::Spec
     describe "#capture_parent_task" do
       it "captures the current Async task and transitions to :open" do
         Async do
-          assert lc.capture_parent_task(linger: 0)
+          assert lc.capture_parent_task
           assert lc.open?
           refute lc.on_io_thread
           refute_nil lc.parent_task
@@ -34,8 +34,8 @@ class OMQEngineSocketLifecycleTest < Minitest::Spec
 
       it "returns false on a second call and does not re-transition" do
         Async do
-          lc.capture_parent_task(linger: 0)
-          refute lc.capture_parent_task(linger: 0)
+          lc.capture_parent_task
+          refute lc.capture_parent_task
           assert lc.open?
         end
       end
@@ -44,7 +44,7 @@ class OMQEngineSocketLifecycleTest < Minitest::Spec
     describe "close transitions" do
       it "goes :open → :closing → :closed" do
         Async do
-          lc.capture_parent_task(linger: 0)
+          lc.capture_parent_task
           lc.start_closing!
           assert lc.closing?
           lc.finish_closing!
@@ -55,7 +55,7 @@ class OMQEngineSocketLifecycleTest < Minitest::Spec
 
       it "cannot re-open after :closed" do
         Async do
-          lc.capture_parent_task(linger: 0)
+          lc.capture_parent_task
           lc.start_closing!
           lc.finish_closing!
           assert_raises(OMQ::Engine::SocketLifecycle::InvalidTransition) do

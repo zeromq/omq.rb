@@ -586,7 +586,7 @@ Key options:
 |--------------------|---------|------------------------------------------------|
 | `send_timeout`     | `nil`   | Send timeout in seconds. `nil` = block forever  |
 | `recv_timeout`     | `nil`   | Receive timeout in seconds. `nil` = block forever |
-| `linger`           | forever | Wait on close (`Float::INFINITY`). `0` = drop   |
+| `linger`           | forever | Time to send what is queued after close (`Float::INFINITY`). `0` = drop |
 | `identity`         | `""`    | Socket identity for ROUTER addressing (`""` = ROUTER picks one) |
 | `send_hwm`         | 1000    | Send high-water mark (messages)                  |
 | `recv_hwm`         | 1000    | Receive high-water mark (messages)               |
@@ -682,8 +682,9 @@ simple to sophisticated:
 REQ client sets a receive timeout. No reply? Close the socket, open a
 new one, retry. Give up after N attempts. You must recreate the socket
 because REQ's lockstep state machine is stuck after a missed recv. Set
-`linger` to 0: with the default, `#close` waits forever for a request
-no server took.
+`linger` to 0: with the default, a request no server took stays queued
+after `#close`, for a server that comes later, and keeps the reactor or
+the process exit waiting.
 
 ```ruby
 MAX_RETRIES = 3
@@ -987,9 +988,13 @@ Peer-to-peer               ROUTER ──▶ ROUTER  (hard mode)
 
 1. **Start with the simplest pattern that works.** REQ/REP is fine
    until it isn't.
-2. **`linger` defaults to forever**, like libzmq: `#close` waits until
-   queued messages are sent. A peer that is gone or stops reading blocks it.
-   Set `linger:` to a few seconds, or 0 to drop queued messages on close.
+2. **`linger` defaults to forever**, like libzmq: `#close` returns at once,
+   and queued messages go out in the background until sent. The reactor
+   waits for them: a top-level `Async` block doesn't return, and neither
+   does process exit, though only for `OMQ::Engine.exit_linger` (5 s) more
+   once the block or the program ended. A peer that is gone or stops reading
+   holds them up. Set `linger:` to a few seconds, or 0 to drop queued
+   messages on close.
 3. **PUB/SUB filtering is prefix-based.** `""` = everything.
 4. **Connect from the ephemeral side.** Stable address binds.
 5. **Heartbeat everything** in production.

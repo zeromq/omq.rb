@@ -70,5 +70,12 @@ module OMQ
     def empty?
       @queue.empty?
     end
+
+
+    # @return [Integer] number of blocked dequeues
+    #
+    def waiting_count
+      @queue.num_waiting
+    end
   end
 end

@@ -11,6 +11,15 @@
   neither raises `FrozenError` nor changes the queued message.
 - RADIO `#publish` and SERVER/PEER `#send_to` queue frozen `BINARY` parts like
   `#send` instead of the caller's objects.
+- `#close` returns at once, like libzmq's `zmq_close`. Queued messages go out
+  in the background for up to `linger`, while dialers keep redialing. The
+  reactor waits for that, but once it exits (the IO thread at process exit,
+  or the Async block that closed the socket) an infinite linger lasts
+  `OMQ::Engine.exit_linger` (default 5 s) more. `#closed?` is true at once,
+  receives blocked at that point return `nil`, and `#stop` cuts the linger
+  short.
+- At exit, the IO thread closes the sockets still open, so what they queued
+  goes out within the same limits. It stopped them, dropping it.
 
 ### Fixed
 
@@ -28,10 +37,16 @@
   task available!`.
 - `#close` works in a signal trap handler (`trap("INT") { socket.close }`).
   It raised `ThreadError: can't be called from trap context`.
-- At exit, the IO thread stops the sockets it runs before it stops, and a
-  later `#close` returns at once. A thread woken from `#receive` at exit got
-  `SocketClosedError` from its `#close`, and a `#close` after the IO thread
-  stopped started a new one and waited out the linger.
+- At exit, a thread woken from `#receive` can `#close` its socket, and a
+  `#close` after the IO thread stopped returns at once. The first raised
+  `SocketClosedError`, and the second started a new IO thread and waited out
+  the linger.
+- At exit, the IO thread waits for lingering sockets no longer than their
+  linger, an infinite one counting as `OMQ::Engine.exit_linger`. With the
+  default linger, a socket whose send was blocked on a peer that stopped
+  reading, such as a PUB with a stuck subscriber, kept the process from
+  exiting, even on `SIGTERM`.
+- A peer lost while the socket lingers is redialed.
 - Exiting with dialed sockets left open no longer logs
   `Async::Task::FinishedError` warnings from reconnects.
 - `GETTING_STARTED.md` said `linger` defaults to 0. It is `Float::INFINITY`,

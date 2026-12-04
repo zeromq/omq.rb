@@ -59,9 +59,16 @@ module OMQ
 
 
     class << self
-      # @return [Hash{Numeric => Integer}] linger value → active socket count
+      # @return [Hash{Numeric => Integer}] linger value → active socket
+      #   count, for sockets native backends run
       #
       attr_reader :lingers
+
+
+      # @return [Set<Engine>] Ruby engines the IO thread runs, until
+      #   they finished closing
+      #
+      attr_reader :engines
 
 
       def native_fiber_scheduler?
@@ -140,7 +147,8 @@ module OMQ
       end
 
 
-      # Registers a socket's linger value.
+      # Registers the linger of a socket a native backend runs off the
+      # IO thread. {.stop!} waits up to the longest one.
       #
       # @param seconds [Numeric, nil] linger value
       #
@@ -150,7 +158,7 @@ module OMQ
 
 
       # Registers an open Ruby engine that runs on the IO thread, so
-      # stopping the IO thread stops it too.
+      # stopping the IO thread closes it too, and waits for its linger.
       #
       # @param engine [Engine]
       #
@@ -194,10 +202,10 @@ module OMQ
 
         return unless @thread&.alive?
 
-        max_linger = @lingers.empty? ? 0 : @lingers.keys.max
+        wait = exit_wait
 
         @work_queue << nil if @work_queue
-        @thread&.join(max_linger + 1)
+        @thread&.join(wait + 1)
 
         @thread     = nil
         @root_task  = nil
@@ -209,6 +217,19 @@ module OMQ
 
 
       private
+
+
+      # Seconds {.stop!} waits for the IO thread to finish: the longest
+      # linger of its sockets, an infinite one counting as
+      # {Engine.exit_linger}.
+      #
+      # @return [Numeric]
+      #
+      def exit_wait
+        lingers = @lingers.keys + @engines.to_a.map { |engine| engine.options.linger }
+
+        lingers.map { |linger| linger&.finite? ? linger : Engine.exit_linger }.max || 0
+      end
 
 
       # Ruby raises +ThreadError+ when a signal trap handler takes a
@@ -289,9 +310,11 @@ module OMQ
       #
       # Processes work items dispatched via {.run} while engine
       # tasks (accept loops, pumps, etc.) run as transient children.
-      # On shutdown, stops the engines first, so a thread woken from a
-      # blocked call sees its socket closed, then stops jobs still
-      # blocked so their threads wake up and the reactor can exit.
+      # On shutdown, closes the engines still open first, so a thread
+      # woken from a blocked call sees its socket closed, then stops jobs
+      # still blocked so their threads wake up. The reactor exits once
+      # the closed sockets finished lingering: up to their linger, or
+      # {Engine.exit_linger} for an infinite one.
       #
       # @param ready [Thread::Queue] receives the root task once started
       #
@@ -313,7 +336,7 @@ module OMQ
             end
           ensure
             queue.close
-            @engines.to_a.each(&:stop)
+            @engines.to_a.each(&:close)
 
             # Jobs enqueued after the stop signal never start.
             while (item = queue.dequeue)

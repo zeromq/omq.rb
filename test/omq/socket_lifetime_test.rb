@@ -84,6 +84,7 @@ class OMQSocketLifetimeTest < Minitest::Spec
 
     it "closes sockets at once after the IO thread stopped" do
       output, status = run_script(<<~RUBY)
+        OMQ::Engine.exit_linger = 0 # don't wait for a peer that never comes
         rep      = OMQ::REP.bind("ipc://@omq-test-close-after-stop-\#{Process.pid}")
         receiver = Thread.new { [rep.receive, rep.close] }
         push     = OMQ::PUSH.connect("tcp://127.0.0.1:1")
@@ -98,6 +99,74 @@ class OMQSocketLifetimeTest < Minitest::Spec
       refute_nil status, "process hung:\n#{output}"
       assert_predicate status, :success?, output
       assert_equal "[[nil, nil], true, true]\n", output
+    end
+
+
+    it "sends what is queued at exit, without #close" do
+      port = TCPServer.open("127.0.0.1", 0) { |server| server.addr[1] }
+      pull = nil
+
+      # The peer binds once the script queued everything and exits.
+      output, status = run_script(<<~RUBY) do |io|
+        push = OMQ::PUSH.connect("tcp://127.0.0.1:#{port}")
+        100.times { |i| push << i.to_s }
+        puts "queued"
+        $stdout.flush
+      RUBY
+        assert_equal "queued\n", io.gets
+        pull              = OMQ::PULL.bind("tcp://127.0.0.1:#{port}")
+        pull.recv_timeout = 2
+      end
+
+      refute_nil status, "process hung:\n#{output}"
+      assert_predicate status, :success?, output
+      assert_equal (0...100).map(&:to_s), 100.times.map { pull.receive.first }
+    ensure
+      pull&.close
+    end
+
+
+    it "waits at exit no longer than exit_linger for a peer that never comes" do
+      output, status = run_script(<<~RUBY)
+        OMQ::Engine.exit_linger = 0.2
+        push = OMQ::PUSH.connect("tcp://127.0.0.1:1")
+        push << "never sent"
+        push.close
+        p push.closed?
+      RUBY
+
+      refute_nil status, "process hung:\n#{output}"
+      assert_predicate status, :success?, output
+      assert_equal "true\n", output
+    end
+
+
+    it "exits with a send blocked on a subscriber that stopped reading" do
+      server = TCPServer.new("127.0.0.1", 0)
+      port   = server.addr[1]
+
+      # A subscriber that completes the handshake and then never reads.
+      peer = Thread.new do
+        sock = server.accept
+        conn = Protocol::ZMTP::Connection.new(IO::Stream::Buffered.wrap(sock), socket_type: "SUB", as_server: true)
+        conn.handshake!
+        conn.send_command(Protocol::ZMTP::Codec::Command.subscribe(""))
+        sock
+      end
+
+      output, status = run_script(<<~RUBY)
+        OMQ::Engine.exit_linger = 0.2
+        pub = OMQ::PUB.connect("tcp://127.0.0.1:#{port}")
+        pub.subscriber_joined.wait
+        300.times { pub << "x" * 65_536 }
+        pub.close
+      RUBY
+
+      refute_nil status, "process hung:\n#{output}"
+      assert_predicate status, :success?, output
+    ensure
+      peer&.value&.close
+      server&.close
     end
 
 
