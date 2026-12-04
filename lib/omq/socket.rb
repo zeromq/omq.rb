@@ -362,7 +362,8 @@ module OMQ
       engine_class = Backend.fetch(backend_name)
       raise ArgumentError, "unknown backend: #{backend}" unless engine_class
 
-      @engine = engine_class.new(socket_type, @options)
+      @socket_type = socket_type
+      @engine      = engine_class.new(socket_type, @options)
 
       if @engine.respond_to?(:close_later)
         ObjectSpace.define_finalizer(self, Socket.close_on_collect(@engine))
@@ -371,6 +372,18 @@ module OMQ
 
 
     private
+
+
+    # Raises the IO::TimeoutError of a timed out +operation+, saying
+    # which and after how long instead of "execution expired".
+    #
+    # @param operation [String] e.g. "receive"
+    # @param timeout [Numeric]
+    # @raise [IO::TimeoutError]
+    #
+    def raise_timed_out(operation, timeout)
+      raise IO::TimeoutError, "#{@socket_type} #{operation} timed out after #{timeout} s", cause: nil
+    end
 
 
     def default_backend

@@ -13,9 +13,10 @@ class OMQTimeoutTest < Minitest::Spec
         push = OMQ::PUSH.new(nil, send_hwm: 1, send_timeout: 0.02, linger: 0)
         push.bind("ipc://@omq-test-send-timeout")
 
-        assert_raises IO::TimeoutError do
+        error = assert_raises IO::TimeoutError do
           2.times { push.send("fill") }
         end
+        assert_equal "PUSH send timed out after 0.02 s", error.message
       ensure
         push&.close
       end
@@ -49,9 +50,13 @@ class OMQTimeoutTest < Minitest::Spec
         push = OMQ::PUSH.connect("ruby://timeout-recv")
 
         # Don't send anything — recv should time out
-        assert_raises IO::TimeoutError do
+        error = assert_raises IO::TimeoutError do
           pull.receive
         end
+        assert_equal "PULL receive timed out after 0.02 s", error.message
+
+        error = assert_raises(IO::TimeoutError) { pull.dequeue(timeout: 0.01) }
+        assert_equal "PULL receive timed out after 0.01 s", error.message
       ensure
         push&.close
         pull&.close
@@ -86,6 +91,7 @@ class OMQTimeoutTest < Minitest::Spec
 
         result = Thread.new { pull.receive rescue $! }.value
         assert_kind_of IO::TimeoutError, result
+        assert_equal "PULL receive timed out after 0.02 s", result.message
       ensure
         pull&.close
       end

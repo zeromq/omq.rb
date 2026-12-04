@@ -39,6 +39,8 @@ module OMQ
       end
 
       self
+    rescue IO::TimeoutError
+      raise_timed_out("send", timeout)
     end
 
 

@@ -21,6 +21,8 @@ module OMQ
       else
         @engine.dequeue_recv
       end
+    rescue IO::TimeoutError
+      raise_timed_out("receive", timeout)
     end
 
 

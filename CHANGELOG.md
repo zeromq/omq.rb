@@ -54,6 +54,9 @@
 
 ### Fixed
 
+- A timed out `#receive`, `#dequeue` or `#send` raises `IO::TimeoutError`
+  saying which and after how long, such as "PULL receive timed out after
+  0.5 s", instead of "execution expired".
 - The `:disconnected` monitor event says why: a heartbeat that timed out
   reports `IO::TimeoutError` "heartbeat timed out: no traffic within 0.3 s
   of a PING" (or within the peer's TTL), not the `IOError` "stream closed
