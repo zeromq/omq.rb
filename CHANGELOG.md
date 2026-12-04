@@ -45,6 +45,10 @@
 
 ### Fixed
 
+- PUSH, SCATTER, DEALER, REQ, CLIENT and CHANNEL deal a burst evenly among
+  idle peers, like libzmq's round-robin. The first send pump to wake took
+  up to 256 queued messages, so 100 tasks sent at once to 4 workers all
+  went to one of them.
 - PUB and XPUB count only messages a subscriber asked for against its
   `send_hwm`, like libzmq. They queued every message for every peer and
   filtered when sending, so a burst of other topics filled the queue and

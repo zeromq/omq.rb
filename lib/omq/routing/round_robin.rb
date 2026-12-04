@@ -2,15 +2,15 @@
 
 module OMQ
   module Routing
-    # Mixin for routing strategies that load-balance via work-stealing.
+    # Mixin for routing strategies that load-balance across peers.
     #
     # One shared bounded send queue per socket (`send_hwm` enforced
     # at the socket level, not per peer). Each connected peer gets its
-    # own send pump fiber that races to drain the shared queue. Slow
-    # peers' pumps naturally block on their own TCP flush; fast peers'
-    # pumps keep dequeuing. The result is work-stealing load balancing,
-    # which is strictly better than libzmq's strict per-pipe round-robin
-    # for PUSH-style patterns.
+    # own send pump fiber that races to drain the shared queue. A pump
+    # takes only its share of what is queued, split among the pumps
+    # waiting for work, so a burst is dealt evenly like libzmq's
+    # round-robin. Slow peers' pumps block on their own TCP flush and
+    # stop taking work, so fast peers get more under load.
     #
     # See doc/ARCHITECTURE.md "Send queues and HWM".
     #
@@ -38,9 +38,10 @@ module OMQ
       # @param engine [Engine]
       #
       def init_round_robin(engine)
-        @connections = []
-        @send_queue  = Routing.build_queue(engine.options.send_hwm, :block)
-        @direct_pipe = nil
+        @connections   = []
+        @send_queue    = Routing.build_queue(engine.options.send_hwm, :block)
+        @direct_pipe   = nil
+        @pumps_waiting = 0 # send pumps blocked on an empty send queue
       end
 
 
@@ -117,15 +118,14 @@ module OMQ
       # queue, writes to its peer, and yields. On disconnect, the
       # in-flight batch is dropped and the engine reconnect kicks in.
       #
-      # Each batch is capped at BATCH_MSG_CAP messages OR BATCH_BYTE_CAP
-      # bytes, whichever hits first. The cap exists for fairness when
-      # multiple peers share the queue: without it, the first pump that
-      # wakes up drains the entire queue in one non-blocking burst
-      # before any other pump runs (TCP send buffers absorb bursts
-      # without forcing a fiber yield). 512 KB lets large-message
-      # workloads batch naturally (8 × 64 KB per batch) while keeping
-      # per-pump latency bounded enough that small-message multi-peer
-      # fairness still benefits.
+      # Each batch is capped at the pump's share of the queue (see
+      # {#dequeue_batch_capped}), and at BATCH_MSG_CAP messages or
+      # BATCH_BYTE_CAP bytes, whichever hits first. Without the share,
+      # the first pump that wakes up takes a whole burst before any
+      # other pump runs (TCP send buffers absorb bursts without forcing
+      # a fiber yield), and one peer gets all of it. 512 KB lets
+      # large-message workloads batch naturally (8 × 64 KB per batch)
+      # while keeping per-pump latency bounded.
       #
       # A `Task.yield` between batches ensures peer pumps actually
       # get a turn: `write_batch` may complete without yielding when
@@ -155,14 +155,22 @@ module OMQ
       end
 
 
+      # Takes a batch off the shared send queue: at most this pump's
+      # share of what is queued, split with the pumps still waiting for
+      # work. Pumps woken for this burst count as waiting until they
+      # run, so 100 messages queued at once for 4 idle peers go out as
+      # 25 each.
+      #
       # @return [Array, nil] +batch+, or nil once the send queue is closed
       #
       def dequeue_batch_capped(batch = [])
-        first = @send_queue.dequeue or return
+        first = dequeue_waiting or return
         batch << first
         bytes = batch_bytes(first)
+        cap   = (1 + @send_queue.size).ceildiv(1 + @pumps_waiting)
+        cap   = BATCH_MSG_CAP if cap > BATCH_MSG_CAP
 
-        while batch.size < BATCH_MSG_CAP && bytes < BATCH_BYTE_CAP
+        while batch.size < cap && bytes < BATCH_BYTE_CAP
           msg = @send_queue.dequeue(timeout: 0)
           break unless msg
           batch << msg
@@ -170,6 +178,16 @@ module OMQ
         end
 
         batch
+      end
+
+
+      # Dequeues one message, counted in +@pumps_waiting+ while it waits.
+      #
+      def dequeue_waiting
+        @pumps_waiting += 1
+        @send_queue.dequeue
+      ensure
+        @pumps_waiting -= 1
       end
 
 

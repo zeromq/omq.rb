@@ -106,9 +106,11 @@ keeps running.
 
 Work-stealing sockets (PUSH, SCATTER, DEALER, REQ, PAIR, CLIENT, CHANNEL)
 have one send queue per socket, bounded by `send_hwm`. Every connection's
-send pump races to drain it. A slow peer's pump blocks on its own flush
-while the others keep draining. Messages queued before any peer connects
-wait in the same queue.
+send pump races to drain it, taking at most its share of what is queued,
+split with the pumps waiting for work. A burst is dealt evenly, like
+libzmq's round-robin. A slow peer's pump blocks on its own flush while the
+others keep draining. Messages queued before any peer connects wait in the
+same queue.
 
 PUB, XPUB and identity routing (ROUTER, SERVER, PEER) have one bounded queue
 per connection. PUB and XPUB queue a message only for peers subscribed to its
@@ -242,9 +244,9 @@ contract behind the same `Socket` API.
 - **Per-socket send HWM.** libzmq bounds each pipe, so `send_hwm` 1000 with
   10 peers buffers 10 000 messages, and strict round-robin queues message
   N+1 behind a slow worker. OMQ's work-stealing queue means `send_hwm`
-  messages total, and a stuck peer only parks its own pump. Under tight
-  bursts one pump can take a whole batch, so distribution isn't strict
-  round-robin.
+  messages total, and a stuck peer only parks its own pump. A burst is
+  dealt evenly among idle peers, but under load a peer whose flush blocks
+  takes less, so distribution isn't strict round-robin.
 - **No readiness FD.** libzmq's `ZMQ_FD` is edge-triggered and can miss
   wakes. OMQ's `#receive` blocks on a queue of fully decoded messages.
 - **REQ after peer loss.** REQ accepts a new request once the peer holding
