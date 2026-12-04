@@ -40,18 +40,10 @@ module OMQ
         @connections        = Set.new
         @subscriptions      = {} # connection => PrefixSet
         @conn_queues        = {} # connection => per-connection send queue
-        @fan_out_queues     = [].freeze # snapshot of @conn_queues values
+        @fan_out_targets    = [].freeze # snapshot: [PrefixSet, queue] per connection
         @conflate           = engine.options.conflate
         @subscriber_joined  = Async::Promise.new
         @latest             = {} if @conflate
-      end
-
-
-      # @return [Boolean] whether the connection is subscribed to the topic
-      #
-      def subscribed?(conn, topic)
-        subs = @subscriptions[conn]
-        subs ? subs.match?(topic) : false
       end
 
 
@@ -89,7 +81,7 @@ module OMQ
       def add_fan_out_send_connection(conn)
         q = Routing.build_queue(@engine.options.send_hwm, @engine.options.on_mute)
         @conn_queues[conn] = q
-        @fan_out_queues    = @conn_queues.values.freeze
+        snapshot_fan_out_targets
         start_conn_send_pump(conn, q)
       end
 
@@ -102,15 +94,22 @@ module OMQ
       #
       def remove_fan_out_send_connection(conn)
         @conn_queues.delete(conn)&.close
-        @fan_out_queues = @conn_queues.values.freeze
+        snapshot_fan_out_targets
       end
 
 
-      # Fans a message out to every connected peer's send queue.
-      # Subscription filtering happens in the per-connection send pump so
-      # that late-arriving subscriptions (e.g. inproc connect-before-subscribe)
-      # are respected: a message enqueued before the async subscription listener
-      # has processed SUBSCRIBE commands will still be delivered correctly.
+      # Pairs each connection's subscriptions with its send queue. The
+      # PrefixSets change in place, so the snapshot stays current until
+      # a peer joins or leaves.
+      #
+      def snapshot_fan_out_targets
+        @fan_out_targets = @conn_queues.map { |conn, q| [@subscriptions[conn], q] }.freeze
+      end
+
+
+      # Queues a message for every peer subscribed to its topic, like
+      # libzmq: the HWM counts only messages a peer will get, and a
+      # message sent before a peer's SUBSCRIBE arrived isn't sent to it.
       #
       # Per-connection queues honor the socket's on_mute strategy.
       # PUB/XPUB/RADIO default to :drop_newest so one slow subscriber
@@ -124,8 +123,10 @@ module OMQ
       # @param parts [Array<String>]
       #
       def fan_out_enqueue(parts)
-        @fan_out_queues.each do |q|
-          Routing.enqueue_to_peer(q, parts)
+        topic = parts.first || EMPTY_BINARY
+
+        @fan_out_targets.each do |subscriptions, q|
+          Routing.enqueue_to_peer(q, parts) if subscriptions&.match?(topic)
         end
       end
 
@@ -169,7 +170,7 @@ module OMQ
 
 
       # Send pump variant for non-conflate fan-out: dequeues, batch-drains,
-      # writes each subscribed message, then flushes once.
+      # writes each message, then flushes once.
       #
       # @param conn [Protocol::ZMTP::Connection]
       # @param q [Async::LimitedQueue, DropQueue]
@@ -186,10 +187,9 @@ module OMQ
             Routing.dequeue_batch(q, batch) or break
 
             @engine.sending_batch do
-              if write_matching_batch(conn, batch, use_wire, aux_batch)
-                conn.flush
-                batch.each { |parts| @engine.emit_verbose_msg_sent(conn, parts) }
-              end
+              write_batch(conn, batch, use_wire, aux_batch)
+              conn.flush
+              batch.each { |parts| @engine.emit_verbose_msg_sent(conn, parts) }
             end
 
             batch.clear
@@ -198,60 +198,33 @@ module OMQ
       end
 
 
-      # Writes every batch entry whose topic matches a subscription on
-      # +conn+ to +conn+'s write buffer. Does not flush.
+      # Writes every batch entry to +conn+'s write buffer. Does not
+      # flush. The entries were filtered when queued.
       #
-      # @return [Boolean] true iff at least one message was written
-      #
-      def write_matching_batch(conn, batch, use_wire, aux_batch)
-        if use_wire
-          write_matching_batch_wire(conn, batch, aux_batch)
+      def write_batch(conn, batch, use_wire, wire_batch)
+        if !use_wire
+          write_batch_framed(conn, batch)
+        elsif batch.size == 1
+          conn.write_wire(Protocol::ZMTP::Codec::Frame.encode_message(batch.first))
         else
-          write_matching_batch_framed(conn, batch, aux_batch)
-        end
-      end
-
-
-      def write_matching_batch_wire(conn, batch, wire_batch)
-        batch.each do |parts|
-          next unless subscribed?(conn, parts.first || EMPTY_BINARY)
-          wire_batch << Protocol::ZMTP::Codec::Frame.encode_message(parts)
-        end
-
-        return false if wire_batch.empty?
-
-        if wire_batch.size == 1
-          conn.write_wire(wire_batch.first)
-        else
+          batch.each { |parts| wire_batch << Protocol::ZMTP::Codec::Frame.encode_message(parts) }
           conn.write_wire_batch(wire_batch)
+          wire_batch.clear
         end
-
-        wire_batch.clear
-        true
       end
 
 
-      def write_matching_batch_framed(conn, batch, msg_batch)
-        batch.each do |parts|
-          next unless subscribed?(conn, parts.first || EMPTY_BINARY)
-          msg_batch << parts
-        end
-
-        return false if msg_batch.empty?
-
-        if msg_batch.size == 1
-          conn.write_message(msg_batch.first)
+      def write_batch_framed(conn, batch)
+        if batch.size == 1
+          conn.write_message(batch.first)
         else
-          conn.write_messages(msg_batch)
+          conn.write_messages(batch)
         end
-
-        msg_batch.clear
-        true
       end
 
 
       # Send pump variant for conflate mode: keeps only the latest
-      # subscribed message per batch. Stale duplicates are dropped.
+      # message per batch. Stale duplicates are dropped.
       #
       # @param conn [Protocol::ZMTP::Connection]
       # @param q [Async::LimitedQueue, DropQueue]
@@ -264,19 +237,13 @@ module OMQ
           loop do
             Routing.dequeue_batch(q, batch) or break
 
-            # Keep only the latest message that matches the subscription.
-            latest = batch.reverse.find do |parts|
-              subscribed?(conn, parts.first || EMPTY_BINARY)
-            end
-
+            latest = batch.last
             batch.clear
 
             @engine.sending_batch do
-              if latest
-                conn.write_message(latest)
-                conn.flush
-                @engine.emit_verbose_msg_sent(conn, latest)
-              end
+              conn.write_message(latest)
+              conn.flush
+              @engine.emit_verbose_msg_sent(conn, latest)
             end
           end
         end

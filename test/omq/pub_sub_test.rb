@@ -222,6 +222,25 @@ class OMQPubSubTest < Minitest::Spec
     end
 
 
+    it "counts only messages a subscriber asked for against its HWM" do
+      Async do
+        pub  = OMQ::PUB.new(send_hwm: 10, linger: 0)
+        port = pub.bind("tcp://127.0.0.1:0").port
+        sub  = OMQ::SUB.connect("tcp://127.0.0.1:#{port}", subscribe: "wanted", recv_timeout: 1)
+        pub.subscriber_joined.wait
+
+        # The send pump doesn't run in between: no send yields.
+        100.times { pub << "other" }
+        pub << "wanted"
+
+        assert_equal ["wanted"], sub.receive
+      ensure
+        sub&.close
+        pub&.close
+      end
+    end
+
+
     it "counts subscriptions like libzmq" do
       Async do
         xpub = OMQ::XPUB.bind("inproc://pubsub-counted")
@@ -307,7 +326,7 @@ class OMQPubSubTest < Minitest::Spec
         xsub.send("\x01stock.".b)
 
         # Wait for subscription to propagate
-        Async::Task.current.yield
+        pub.subscriber_joined.wait
 
         pub.send("stock.AAPL")
         msg = xsub.receive
@@ -323,7 +342,7 @@ class OMQPubSubTest < Minitest::Spec
         pub  = OMQ::PUB.bind("ruby://pub-xsub-2")
         xsub = OMQ::XSUB.connect("ruby://pub-xsub-2", subscribe: "fx.")
 
-        Async::Task.current.yield
+        pub.subscriber_joined.wait
 
         pub.send("fx.EURUSD")
         msg = xsub.receive

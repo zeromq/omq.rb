@@ -167,7 +167,9 @@ subscriptions — pass `subscribe:` to filter by prefix, or call
 `#subscribe` later.
 
 Late-joining subscribers miss earlier messages — this is by design,
-like tuning into a radio station. If you need catch-up, layer a
+like tuning into a radio station. That includes messages sent before
+the subscription reached the publisher: wait for `pub.subscriber_joined`
+if the first message matters. If you need catch-up, layer a
 snapshot mechanism on top (see Clone pattern below).
 
 PUB never blocks; if a subscriber is slow, messages are dropped once the

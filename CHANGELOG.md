@@ -45,6 +45,11 @@
 
 ### Fixed
 
+- PUB and XPUB count only messages a subscriber asked for against its
+  `send_hwm`, like libzmq. They queued every message for every peer and
+  filtered when sending, so a burst of other topics filled the queue and
+  the messages a subscriber wanted were dropped. A message sent before a
+  peer's SUBSCRIBE arrived now goes to no one, as in libzmq.
 - A socket made inside Async keeps working after the task that made it
   finishes, such as a short-lived task, a request handler or a nested `Sync`
   block. Its tasks now run under a transient socket task that lives until

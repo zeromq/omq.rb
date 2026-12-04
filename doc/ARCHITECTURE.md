@@ -110,10 +110,11 @@ send pump races to drain it. A slow peer's pump blocks on its own flush
 while the others keep draining. Messages queued before any peer connects
 wait in the same queue.
 
-Fan-out (PUB, XPUB, RADIO) and identity routing (ROUTER, SERVER, PEER) have
-one bounded queue per connection. Fan-out filters by subscription in the
-pump, and drops for a mute subscriber by default (`on_mute`). ROUTER drops
-for a full peer unless `router_mandatory`.
+PUB, XPUB and identity routing (ROUTER, SERVER, PEER) have one bounded queue
+per connection. PUB and XPUB queue a message only for peers subscribed to its
+topic, so `send_hwm` counts only what a subscriber asked for, and drop for a
+mute subscriber by default (`on_mute`). RADIO has one send queue and filters
+by group in its pump. ROUTER drops for a full peer unless `router_mandatory`.
 
 For identity routing, a dialed endpoint keeps its queue and routing id across
 reconnects, like a libzmq pipe. Sends to a dialed peer that is down wait for
