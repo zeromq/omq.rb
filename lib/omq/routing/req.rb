@@ -36,7 +36,7 @@ module OMQ
       # @return [Array<String>, nil]
       #
       def dequeue_recv
-        raise SocketError, "REQ socket expects send/recv/send/recv order" if @state == :ready || @receiving
+        raise StateError, "REQ socket expects send/recv/send/recv order" if @state == :ready || @receiving
 
         @receiving = true
         begin
@@ -94,7 +94,7 @@ module OMQ
       # @param parts [Array<String>]
       #
       def enqueue(parts)
-        raise SocketError, "REQ socket expects send/recv/send/recv order" unless @state == :ready
+        raise StateError, "REQ socket expects send/recv/send/recv order" unless @state == :ready
         @state = :waiting_reply
         accepted = false
         begin

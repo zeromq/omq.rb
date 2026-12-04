@@ -294,6 +294,17 @@ module OMQ
     end
 
 
+    # Raises for a socket that can't send, instead of +Object#send+
+    # calling a method named after the message. {Writable#send}
+    # overrides it. Call a method by name with +__send__+.
+    #
+    # @raise [NoMethodError]
+    #
+    def send(*)
+      raise NoMethodError, "#{self.class} sockets can't send (call a method by name with #__send__)"
+    end
+
+
     # Set socket to use unbounded pipes (HWM=0).
     #
     # @return [nil]

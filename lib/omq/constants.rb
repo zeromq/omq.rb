@@ -24,6 +24,21 @@ module OMQ
   end
 
 
+  # Raised when a socket can't do an operation in its current state,
+  # like libzmq's +EFSM+: a REQ receiving before it sent, or a REP
+  # sending before it received.
+  #
+  class StateError < RuntimeError
+  end
+
+
+  # Raised by a ROUTER with +router_mandatory+ for a message to an
+  # identity no peer has, like libzmq's +EHOSTUNREACH+.
+  #
+  class UnroutableError < RuntimeError
+  end
+
+
   # Lifecycle event emitted by {Socket#monitor}.
   #
   # @!attribute [r] type

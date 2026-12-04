@@ -13,6 +13,13 @@
 
 ### Changed
 
+- REQ and REP raise `OMQ::StateError` for an operation out of order, and a
+  ROUTER with `router_mandatory` raises `OMQ::UnroutableError` for an
+  unknown identity, like libzmq's `EFSM` and `EHOSTUNREACH`. Both raised
+  Ruby's `::SocketError`, which is also what DNS failures raise.
+- `#send` on a socket that can't send, such as PULL, raises `NoMethodError`
+  saying so. It ran `Object#send`, which called a method named after the
+  message.
 - `#send` leaves the caller's strings and Array untouched. Parts that aren't
   frozen `BINARY` Strings are queued as frozen `String#b` copies, which share
   the bytes copy-on-write. Chilled strings (`Symbol#to_s`, string literals)

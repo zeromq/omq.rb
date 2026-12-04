@@ -235,5 +235,16 @@ class OMQSocketTest < Minitest::Spec
         end
       end
     end
+
+
+    it "raises a clear error when a socket that can't send is asked to" do
+      pull  = OMQ::PULL.new
+      error = assert_raises(NoMethodError) { pull.send("hello") }
+
+      assert_match(/OMQ::PULL sockets can't send/, error.message)
+      assert_equal "OMQ::PULL", pull.__send__(:class).name
+    ensure
+      pull&.close
+    end
   end
 end

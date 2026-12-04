@@ -50,12 +50,12 @@ class OMQRouterDealerTest < Minitest::Spec
       end
     end
 
-    it "raises SocketError synchronously with router_mandatory" do
+    it "raises UnroutableError synchronously with router_mandatory" do
       Async do
         router = OMQ::ROUTER.bind("ruby://rm-2")
         router.router_mandatory = true
 
-        assert_raises(SocketError) do
+        assert_raises(OMQ::UnroutableError) do
           router.send(["nonexistent", "", "hello"])
         end
 
@@ -116,7 +116,7 @@ class OMQRouterDealerTest < Minitest::Spec
             router.send(["slow", "x"])
             sent += 1
           end
-        rescue SocketError
+        rescue OMQ::UnroutableError
           :unroutable
         end
 

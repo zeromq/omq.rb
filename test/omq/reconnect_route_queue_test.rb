@@ -109,7 +109,7 @@ class OMQReconnectRouteQueueTest < Minitest::Spec
         router.send(["d1", "queued"])
 
         router.disconnect(endpoint)
-        assert_raises(SocketError) { router.send(["d1", "gone"]) }
+        assert_raises(OMQ::UnroutableError) { router.send(["d1", "gone"]) }
       ensure
         router&.close
         dealer&.close
@@ -152,7 +152,7 @@ class OMQReconnectRouteQueueTest < Minitest::Spec
 
         dealer.close
         router.all_peers_gone.wait
-        assert_raises(SocketError) { router.send(["d1", "x"]) }
+        assert_raises(OMQ::UnroutableError) { router.send(["d1", "x"]) }
       ensure
         dealer&.close
         router&.close

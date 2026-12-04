@@ -37,7 +37,7 @@ class OMQReqRepConformanceTest < Minitest::Spec
       it "REQ requires a send before receiving" do
         scenario do
           req = socket(:REQ)
-          assert_raises(SocketError) { req.receive }
+          assert_raises(OMQ::StateError) { req.receive }
         end
       end
 
@@ -49,13 +49,13 @@ class OMQReqRepConformanceTest < Minitest::Spec
 
           2.times do
             req << "request"
-            assert_raises(SocketError) { req.send("second") }
+            assert_raises(OMQ::StateError) { req.send("second") }
             assert_equal ["request"], rep.receive
-            assert_raises(SocketError) { rep.receive }
+            assert_raises(OMQ::StateError) { rep.receive }
             rep << "reply"
-            assert_raises(SocketError) { rep.send("second") }
+            assert_raises(OMQ::StateError) { rep.send("second") }
             assert_equal ["reply"], req.receive
-            assert_raises(SocketError) { req.receive }
+            assert_raises(OMQ::StateError) { req.receive }
           end
         end
       end
@@ -87,7 +87,7 @@ class OMQReqRepConformanceTest < Minitest::Spec
           req << "request"
           rep.receive
           assert_raises(Async::TimeoutError) { task.with_timeout(0.01) { req.receive } }
-          assert_raises(SocketError) { req.send("second") }
+          assert_raises(OMQ::StateError) { req.send("second") }
           rep << "reply"
           assert_equal ["reply"], req.receive
         end
@@ -163,7 +163,7 @@ class OMQReqRepConformanceTest < Minitest::Spec
           rep.receive
           rep << "reply"
           sleep 0.02
-          assert_raises(SocketError) { req.send("second") }
+          assert_raises(OMQ::StateError) { req.send("second") }
         end
       end
 
@@ -193,7 +193,7 @@ class OMQReqRepConformanceTest < Minitest::Spec
         scenario do
           rep = socket(:REP)
           bind(rep)
-          assert_raises(SocketError) { rep.send("unsolicited") }
+          assert_raises(OMQ::StateError) { rep.send("unsolicited") }
         end
       end
 

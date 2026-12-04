@@ -958,7 +958,7 @@ at the Ruby level.
 ### 1. Wrong REQ/REP ordering
 
 REQ requires send-then-receive. Calling `#receive` on a fresh REQ raises
-`SocketError`. If the server crashes mid-request, the REQ waits for a reply
+`OMQ::StateError`. If the server crashes mid-request, the REQ waits for a reply
 that never comes: set `recv_timeout`, then close it with `linger: 0` and
 create a new one (Lazy Pirate).
 
@@ -975,7 +975,7 @@ messages can be lost. Synchronize with REQ/REP or add a small sleep.
 ### 4. Sending to an unconnected ROUTER
 
 Messages to unknown identities vanish silently. Set
-`router_mandatory = true` for errors instead.
+`router_mandatory = true` to raise `OMQ::UnroutableError` instead.
 
 ### 5. Wrong envelope format
 

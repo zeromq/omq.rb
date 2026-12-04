@@ -79,7 +79,7 @@ module OMQ
         route     = route_to(identity)
 
         unless route
-          raise SocketError, "no route to identity #{identity.inspect}" if mandatory
+          raise UnroutableError, "no route to identity #{identity.inspect}" if mandatory
           return
         end
 

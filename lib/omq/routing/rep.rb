@@ -35,7 +35,7 @@ module OMQ
       # @return [Array<String>, nil]
       #
       def dequeue_recv
-        raise SocketError, "REP socket expects recv/send/recv/send order" if @current_reply || @receiving
+        raise StateError, "REP socket expects recv/send/recv/send order" if @current_reply || @receiving
 
         @receiving = true
         begin
@@ -98,7 +98,7 @@ module OMQ
       # @param parts [Array<String>]
       #
       def enqueue(parts)
-        raise SocketError, "REP socket expects recv/send/recv/send order" unless @current_reply
+        raise StateError, "REP socket expects recv/send/recv/send order" unless @current_reply
 
         conn, envelope = @current_reply
         Routing.enqueue_to_peer(@conn_queues[conn], [*envelope, EMPTY_FRAME, *parts].freeze)
