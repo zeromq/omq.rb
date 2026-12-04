@@ -596,6 +596,12 @@ Key options:
 Timeouts raise `IO::TimeoutError` — standard Ruby IO exceptions. The
 `read_timeout` / `write_timeout` aliases match Ruby's IO interface.
 
+Setters raise `ArgumentError` for values out of range. libzmq's `-1` is
+taken where libzmq means "no limit" by it: forever for `linger` and the
+timeouts, unlimited for `max_message_size`, the OS default for `sndbuf`
+and `rcvbuf`. A `heartbeat_interval` of 0 turns heartbeats off, also as
+in libzmq. An identity holds at most 255 bytes.
+
 ---
 
 ## High-water marks

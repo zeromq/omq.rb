@@ -20,6 +20,14 @@
   short.
 - At exit, the IO thread closes the sockets still open, so what they queued
   goes out within the same limits. It stopped them, dropping it.
+- Option setters raise `ArgumentError` for values out of range, such as a
+  negative HWM or timeout, a wrong type, an identity over 255 bytes or an
+  unknown `on_mute`. They take libzmq's `-1` where libzmq means "no limit"
+  by it: forever for `linger` and the timeouts, unlimited for
+  `max_message_size`, the OS default for `sndbuf` and `rcvbuf`, and the
+  interval for `heartbeat_timeout`. A `heartbeat_interval` or
+  `heartbeat_ttl` of 0 turns it off. Before, `recv_timeout = -1` timed out
+  at once, and other values failed later or not at all.
 - A socket garbage collected while open is closed, in its own reactor, as
   `#close` would. It stayed open, with its connections and tasks, until
   its reactor or the process exited. A socket made with an explicit

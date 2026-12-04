@@ -4,10 +4,22 @@ module OMQ
   # Pure Ruby socket options.
   #
   # All timeouts are in seconds (Numeric) or nil (no timeout).
-  # HWM values are integers.
+  # HWM values are integers. Setters raise +ArgumentError+ for values
+  # out of range, and take libzmq's -1 where libzmq means "no limit" by
+  # it: forever for +linger+ and the timeouts, unlimited for
+  # +max_message_size+, the OS default for +sndbuf+ and +rcvbuf+, and
+  # +heartbeat_interval+ for +heartbeat_timeout+. A +heartbeat_interval+
+  # or +heartbeat_ttl+ of 0 turns it off, as in libzmq.
   #
   class Options
     DEFAULT_HWM = 1000
+
+
+    # Longest identity ZMTP's READY command carries.
+    MAX_IDENTITY_SIZE = 255
+
+
+    MUTE_STRATEGIES = %i[block drop_newest drop_oldest].freeze
 
 
     # @param linger [Numeric] linger period in seconds on close
@@ -79,16 +91,118 @@ module OMQ
     # @!attribute mechanism
     #   @return [Protocol::ZMTP::Mechanism::Null, Protocol::ZMTP::Mechanism::Curve] security mechanism
     #
-    attr_accessor :send_hwm,  :recv_hwm,
+    attr_reader   :send_hwm,  :recv_hwm,
                   :linger,    :identity,
-                  :router_mandatory,  :conflate,
                   :read_timeout,          :write_timeout,
                   :heartbeat_interval,    :heartbeat_ttl,    :heartbeat_timeout,
                   :max_message_size,      :max_message_parts,
                   :max_peer_subscriptions,
                   :sndbuf,    :rcvbuf,
-                  :on_mute,
+                  :on_mute
+
+    attr_accessor :router_mandatory,  :conflate,
                   :mechanism
+
+
+    # @param value [Integer, nil] messages; 0 or nil = unbounded
+    def send_hwm=(value)
+      @send_hwm = count(:send_hwm, value, min: 0)
+    end
+
+
+    # @param value [Integer, nil] messages; 0 or nil = unbounded
+    def recv_hwm=(value)
+      @recv_hwm = count(:recv_hwm, value, min: 0)
+    end
+
+
+    # @param value [Numeric, nil] seconds; nil, -1 or Float::INFINITY =
+    #   forever, 0 = drop on close
+    def linger=(value)
+      @linger = value == -1 ? Float::INFINITY : seconds(:linger, value, min: 0)
+    end
+
+
+    # @param value [String] up to 255 bytes; "" = none
+    def identity=(value)
+      raise ArgumentError, "identity must be a String, got #{value.inspect}" unless value.is_a?(String)
+
+      if value.bytesize > MAX_IDENTITY_SIZE
+        raise ArgumentError, "identity must be at most #{MAX_IDENTITY_SIZE} bytes, got #{value.bytesize}"
+      end
+
+      @identity = value
+    end
+
+
+    # @param value [Numeric, nil] seconds; nil or -1 = no timeout
+    def read_timeout=(value)
+      @read_timeout = timeout(:read_timeout, value)
+    end
+
+
+    # @param value [Numeric, nil] seconds; nil or -1 = no timeout
+    def write_timeout=(value)
+      @write_timeout = timeout(:write_timeout, value)
+    end
+
+
+    # @param value [Numeric, nil] seconds; nil or 0 = no heartbeat
+    def heartbeat_interval=(value)
+      @heartbeat_interval = value == 0 ? nil : seconds(:heartbeat_interval, value, min: 0, positive: true)
+    end
+
+
+    # @param value [Numeric, nil] seconds; nil or 0 = advertise none
+    def heartbeat_ttl=(value)
+      @heartbeat_ttl = value == 0 ? nil : seconds(:heartbeat_ttl, value, min: 0, positive: true)
+    end
+
+
+    # @param value [Numeric, nil] seconds; nil, 0 or -1 = heartbeat_interval
+    def heartbeat_timeout=(value)
+      @heartbeat_timeout = value == -1 || value == 0 ? nil : seconds(:heartbeat_timeout, value, min: 0, positive: true)
+    end
+
+
+    # @param value [Integer, nil] bytes; nil or -1 = unlimited
+    def max_message_size=(value)
+      @max_message_size = value == -1 ? nil : count(:max_message_size, value, min: 0)
+    end
+
+
+    # @param value [Integer, nil] frames; nil = unlimited
+    def max_message_parts=(value)
+      @max_message_parts = count(:max_message_parts, value, min: 1)
+    end
+
+
+    # @param value [Integer, nil] prefixes or groups; nil = unlimited
+    def max_peer_subscriptions=(value)
+      @max_peer_subscriptions = count(:max_peer_subscriptions, value, min: 1)
+    end
+
+
+    # @param value [Integer, nil] bytes; nil or -1 = OS default
+    def sndbuf=(value)
+      @sndbuf = value == -1 ? nil : count(:sndbuf, value, min: 1)
+    end
+
+
+    # @param value [Integer, nil] bytes; nil or -1 = OS default
+    def rcvbuf=(value)
+      @rcvbuf = value == -1 ? nil : count(:rcvbuf, value, min: 1)
+    end
+
+
+    # @param value [Symbol] :block, :drop_newest or :drop_oldest
+    def on_mute=(value)
+      unless MUTE_STRATEGIES.include?(value)
+        raise ArgumentError, "on_mute must be one of #{MUTE_STRATEGIES.inspect}, got #{value.inspect}"
+      end
+
+      @on_mute = value
+    end
 
 
     # @return [Numeric, Range] reconnect interval in seconds, or Range
@@ -166,6 +280,35 @@ module OMQ
 
     def positive_finite?(value)
       value.is_a?(Numeric) && value.positive? && value.finite?
+    end
+
+
+    # @return [Integer, nil] +value+ if nil or an Integer >= +min+
+    def count(name, value, min:)
+      return value if value.nil? || (value.is_a?(Integer) && value >= min)
+
+      raise ArgumentError, "#{name} must be nil or an Integer >= #{min}, got #{value.inspect}"
+    end
+
+
+    # @return [Numeric, nil] +value+ if nil or a Numeric >= +min+ (> +min+
+    #   if +positive+)
+    def seconds(name, value, min:, positive: false)
+      return value if value.nil?
+
+      if value.is_a?(Numeric) && (positive ? value > min : value >= min)
+        return value
+      end
+
+      raise ArgumentError, "#{name} must be nil or a number of seconds #{positive ? ">" : ">="} #{min}, got #{value.inspect}"
+    end
+
+
+    # @return [Numeric, nil] seconds, nil for no timeout
+    def timeout(name, value)
+      return nil if value == -1 || value == Float::INFINITY
+
+      seconds(name, value, min: 0)
     end
 
   end

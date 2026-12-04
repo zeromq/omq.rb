@@ -59,9 +59,9 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
           [:heartbeat_interval, -0.1],
           [:heartbeat_ttl, -0.1],
           [:heartbeat_timeout, -0.1],
-          [:max_message_size, -1],
-          [:sndbuf, -1],
-          [:rcvbuf, -1],
+          [:max_message_size, -2],
+          [:sndbuf, -2],
+          [:rcvbuf, -2],
         ]
 
         invalid_cases.each do |name, value|
