@@ -317,6 +317,8 @@ module OMQ
         h["sndbuf"]             = @options.sndbuf
         h["rcvbuf"]             = @options.rcvbuf
         h["on_mute"]            = @options.on_mute.to_s
+        h["xpub_verbose"]       = true if @options.xpub_verbose
+        h["xpub_verboser"]      = true if @options.xpub_verboser
         h.merge!(@compression_options)
         extract_keepalive(h)
 

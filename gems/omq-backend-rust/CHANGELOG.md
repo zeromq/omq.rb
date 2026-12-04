@@ -8,6 +8,10 @@
   `tcp_keepalive_count` reach the Rust socket. On MRI they need an omq-rs
   release with these options. Unset timing options take Linux's defaults
   (7200 s idle, 75 s interval, 9 probes) instead of the OS's.
+- `xpub_verbose` and `xpub_verboser` reach the Rust socket on MRI. With an
+  omq-rs that has them, XPUB reports a prefix's first subscribe and last
+  cancel among its peers by default, like the Ruby engine. OMQ.java 0.3.0
+  on JRuby still reports every subscribe and cancel.
 
 ### Fixed
 
