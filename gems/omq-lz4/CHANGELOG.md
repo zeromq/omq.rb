@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `lz4+tcp://` endpoints parse, check and normalize hosts like `tcp://`,
+  through `OMQ::Transport::TCP`: a port is required, `#connect` no longer
+  resolves the host (dialing does, and retries), and `localhost` is left
+  to the resolver, with an omq that has those checks.
+
 ## [0.5.2] - 2026-12-03
 
 ### Changed

@@ -79,27 +79,32 @@ module OMQ
         end
 
 
+        # Endpoints parse, check and normalize like tcp://: the port is
+        # required, and a connect resolves its host when dialing.
+        #
+        # @param endpoint [String]
+        # @raise [ArgumentError] without a port, or with a bad one
+        #
         def validate_endpoint!(endpoint)
-          host, _port = parse_endpoint(endpoint)
-          host = normalize_connect_host(host)
-          Addrinfo.getaddrinfo(host, nil, nil, :STREAM) if host
+          TCP.validate_endpoint!(endpoint)
         end
 
 
+        # @param endpoint [String]
+        # @return [Array(String, Integer)]
+        #
         def parse_endpoint(endpoint)
-          uri = URI.parse(endpoint)
-          [uri.hostname, uri.port]
+          TCP.parse_endpoint(endpoint)
         end
 
 
         def normalize_bind_host(host)
-          return nil if host == "*"
-          host
+          TCP.normalize_bind_host(host)
         end
 
 
         def normalize_connect_host(host)
-          host == "*" ? "127.0.0.1" : host
+          TCP.normalize_connect_host(host)
         end
 
 
