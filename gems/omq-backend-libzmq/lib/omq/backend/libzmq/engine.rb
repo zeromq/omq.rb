@@ -724,6 +724,9 @@ module OMQ
         end
 
         set_int_option(L::ZMQ_ROUTER_MANDATORY, 1) if @options.router_mandatory
+
+        # A newer peer takes over an identity, as in the Ruby engine.
+        set_int_option(L::ZMQ_ROUTER_HANDOVER, 1) if @socket_type == :ROUTER
       end
 
 

@@ -26,6 +26,12 @@
 
 ### Changed
 
+- A ROUTER peer that asks for an identity another peer holds takes it
+  over, and the older peer is dropped, like libzmq with
+  `ZMQ_ROUTER_HANDOVER` and like omq.rs. The newer peer took the identity
+  for sends, but the older one stayed connected and its messages still
+  arrived under that identity. Under CURVE, a peer with another key than
+  the holder's is refused.
 - XPUB reports a topic's subscribe only when its first subscriber asks for
   it, and its cancel only when its last subscriber cancels or leaves, like
   libzmq. It reported every one, so a proxy forwarded duplicates upstream.

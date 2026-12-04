@@ -295,6 +295,13 @@ the first frame — ROUTER strips it and delivers to that peer.
 Messages to unknown identities are **silently dropped** by default.
 ROUTER is the workhorse of every broker pattern.
 
+A peer that asks for an identity another peer holds takes it over, and
+the older peer is dropped, like libzmq with `ZMQ_ROUTER_HANDOVER`. A
+worker that reconnects before its old connection was found dead gets
+its identity back at once. Two live peers with the same identity keep
+taking it from each other at every redial. Under CURVE, a peer with
+another key than the holder's is refused instead.
+
 ```ruby
 router = OMQ::ROUTER.bind('tcp://*:5559')
 

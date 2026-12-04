@@ -11,6 +11,12 @@ module OMQ
     # routing identity on send. A dialed peer keeps its identity and
     # queue across reconnects ({IdentityRouting}).
     #
+    # A peer asking for an identity another peer holds takes it over,
+    # and the older peer is dropped, like libzmq with
+    # +ZMQ_ROUTER_HANDOVER+. So a peer that reconnects before its old
+    # connection was found dead gets its identity back at once. A peer
+    # with another CURVE key than the holder's is refused instead.
+    #
     class Router
       include ClosableQueues
       include IdentityRouting
@@ -49,11 +55,21 @@ module OMQ
 
 
       # @param connection [Protocol::ZMTP::Connection]
+      # @raise [PeerRefusedError] if a peer with another CURVE key holds
+      #   the identity this one asks for
       #
       def connection_added(connection)
-        identity = attach_route(connection, requested_identity(connection)).id
+        peer_id = requested_identity(connection)
+        holder  = peer_id && route_to(peer_id)&.conn
 
+        if holder && public_key(holder) != public_key(connection)
+          raise PeerRefusedError, "ROUTER identity #{peer_id.inspect} is held by a peer with another key"
+        end
+
+        identity = attach_route(connection, peer_id).id
         @engine.start_recv_pump(connection, @recv_queue) { |msg| [identity, *msg] }
+
+        hand_over(holder, identity) if holder
       end
 
 
@@ -99,6 +115,26 @@ module OMQ
       def requested_identity(connection)
         identity = connection.peer_identity
         identity if identity && !identity.empty? && !identity.getbyte(0).zero?
+      end
+
+
+      # The peer's CURVE key, nil without CURVE.
+      #
+      def public_key(connection)
+        connection.peer_public_key if connection.respond_to?(:peer_public_key)
+      end
+
+
+      # Drops +connection+, whose identity a newer peer took. It would
+      # keep delivering under an identity that routes to the newer one.
+      # The newer peer is routed first, so a send never finds the
+      # identity unroutable meanwhile.
+      #
+      def hand_over(connection, identity)
+        error = PeerRefusedError.new("ROUTER identity #{identity.inspect} taken over by a newer peer")
+
+        @engine.record_disconnect_reason(connection, error)
+        @engine.connection_lost(connection)
       end
 
 

@@ -74,10 +74,12 @@ class OMQRouterDealerTest < Minitest::Spec
     end
 
 
-    it "keeps routing to the peer that took over an identity after the old one leaves" do
-      Async do |task|
+    it "hands an identity over to a newer peer and drops the older one" do
+      Async do
         router = OMQ::ROUTER.bind("inproc://rd-handover")
         router.router_mandatory = true
+        events = Async::Queue.new
+        router.monitor { |event| events << event if event.type == :disconnected }
 
         old_peer = OMQ::DEALER.new
         old_peer.identity = "worker"
@@ -86,14 +88,48 @@ class OMQRouterDealerTest < Minitest::Spec
         new_peer = OMQ::DEALER.new
         new_peer.identity = "worker"
         new_peer.connect("inproc://rd-handover")
-        assert_equal 2, router.connection_count
+
+        assert_match(/"worker" taken over by a newer peer/, events.dequeue.detail[:reason])
+        assert_equal 1, router.connection_count
+
+        router.send(["worker", "to the newer one"])
+        assert_equal ["to the newer one"], new_peer.receive
 
         old_peer.close
-        task.yield until router.connection_count == 1
-
         router.send(["worker", "still routable"])
         assert_equal ["still routable"], new_peer.receive
       ensure
+        old_peer&.close
+        new_peer&.close
+        router&.close
+      end
+    end
+
+
+    it "takes only the newer peer's messages after a handover over TCP" do
+      Async do
+        router = OMQ::ROUTER.new(linger: 0)
+        port   = router.bind("tcp://127.0.0.1:0").port
+
+        old_peer = OMQ::DEALER.new(linger: 0)
+        old_peer.identity           = "worker"
+        old_peer.reconnect_interval = 60 # no redial to take it back
+        old_peer.connect("tcp://127.0.0.1:#{port}")
+        old_peer << "from old"
+        assert_equal ["worker", "from old"], router.receive
+
+        new_peer = OMQ::DEALER.new(linger: 0)
+        new_peer.identity = "worker"
+        new_peer.connect("tcp://127.0.0.1:#{port}")
+        new_peer << "from new"
+        assert_equal ["worker", "from new"], router.receive
+
+        old_peer.all_peers_gone.wait
+        router << ["worker", "reply"]
+        assert_equal ["reply"], new_peer.receive
+        assert_equal 1, router.connection_count
+      ensure
+        old_peer&.close
         new_peer&.close
         router&.close
       end

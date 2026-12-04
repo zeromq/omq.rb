@@ -61,6 +61,44 @@ class OMQCurveTest < Minitest::Spec
       end
     end
 
+    describe "ROUTER identity handover" do
+      it "refuses a peer with another key that asks for a held identity" do
+        server_pub, server_sec = generate_keypair
+        holder_pub, holder_sec = generate_keypair
+        other_pub,  other_sec  = generate_keypair
+
+        Async do
+          router = OMQ::ROUTER.new(linger: 0)
+          router.mechanism = curve_server(server_pub, server_sec)
+          events = Async::Queue.new
+          router.monitor { |event| events << event if event.type == :disconnected }
+          port = router.bind("tcp://127.0.0.1:0").port
+
+          holder = OMQ::DEALER.new(linger: 0)
+          holder.identity  = "worker"
+          holder.mechanism = curve_client(holder_pub, holder_sec, server_key: server_pub)
+          holder.connect("tcp://127.0.0.1:#{port}")
+          holder << "hi"
+          assert_equal ["worker", "hi"], router.receive
+
+          other = OMQ::DEALER.new(linger: 0)
+          other.identity           = "worker"
+          other.reconnect_interval = 60
+          other.mechanism          = curve_client(other_pub, other_sec, server_key: server_pub)
+          other.connect("tcp://127.0.0.1:#{port}")
+
+          assert_match(/"worker" is held by a peer with another key/, events.dequeue.detail[:reason])
+          router << ["worker", "still yours"]
+          assert_equal ["still yours"], holder.receive
+        ensure
+          other&.close
+          holder&.close
+          router&.close
+        end
+      end
+    end
+
+
     describe "PUB/SUB over IPC" do
       it "works end-to-end" do
         server_pub, server_sec = generate_keypair

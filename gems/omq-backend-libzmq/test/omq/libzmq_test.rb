@@ -143,6 +143,34 @@ class OMQBackendLibzmqLibzmqTest < Minitest::Spec
     end
 
 
+    it "hands a ROUTER identity over to a newer peer" do
+      Async do
+        router = OMQ::ROUTER.new(backend: :libzmq, linger: 0)
+        port   = router.bind("tcp://127.0.0.1:0").port
+
+        old_peer = OMQ::DEALER.new(linger: 0)
+        old_peer.identity           = "worker"
+        old_peer.reconnect_interval = 60
+        old_peer.connect("tcp://127.0.0.1:#{port}")
+        old_peer << "from old"
+        assert_equal ["worker", "from old"], router.receive
+
+        new_peer = OMQ::DEALER.new(linger: 0)
+        new_peer.identity = "worker"
+        new_peer.connect("tcp://127.0.0.1:#{port}")
+        new_peer << "from new"
+        assert_equal ["worker", "from new"], router.receive
+
+        router << ["worker", "reply"]
+        assert_equal ["reply"], new_peer.receive
+      ensure
+        old_peer&.close
+        new_peer&.close
+        router&.close
+      end
+    end
+
+
     it "passes the TCP keepalive options to libzmq" do
       Async do
         push = OMQ::PUSH.new(backend: :libzmq, linger: 0)
