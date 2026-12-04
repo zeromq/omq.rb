@@ -4,6 +4,10 @@
 
 ### Added
 
+- `tcp_keepalive`, `tcp_keepalive_idle`, `tcp_keepalive_interval` and
+  `tcp_keepalive_count` options, like libzmq's `ZMQ_TCP_KEEPALIVE*`. They
+  apply to dialed and accepted TCP connections, also those of
+  `zstd+tcp://` and `lz4+tcp://`.
 - `xpub_verbose` and `xpub_verboser` options, like libzmq's
   `ZMQ_XPUB_VERBOSE` and `ZMQ_XPUB_VERBOSER`: XPUB reports every subscribe,
   and with `xpub_verboser` every cancel too.

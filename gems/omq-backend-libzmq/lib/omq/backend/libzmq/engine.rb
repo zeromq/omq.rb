@@ -673,16 +673,29 @@ module OMQ
           send_cmd(:set_identity, id)
         end
 
-        sync_flags
+        sync_late_options
       end
 
 
-      # Re-syncs flags the user may set after construction, when the
+      # Re-syncs options the user may set after construction, when the
       # socket binds or connects.
       #
-      def sync_flags
+      def sync_late_options
         send_cmd(:set_int_option, L::ZMQ_XPUB_VERBOSE, 1) if @options.xpub_verbose
         send_cmd(:set_int_option, L::ZMQ_XPUB_VERBOSER, 1) if @options.xpub_verboser
+
+        keepalive = @options.tcp_keepalive
+        return if keepalive.nil?
+
+        send_cmd(:set_int_option, L::ZMQ_TCP_KEEPALIVE, keepalive ? 1 : 0)
+
+        {
+          L::ZMQ_TCP_KEEPALIVE_IDLE  => @options.tcp_keepalive_idle,
+          L::ZMQ_TCP_KEEPALIVE_INTVL => @options.tcp_keepalive_interval,
+          L::ZMQ_TCP_KEEPALIVE_CNT   => @options.tcp_keepalive_count,
+        }.each do |option, value|
+          send_cmd(:set_int_option, option, value) if value
+        end
       end
 
 
@@ -731,6 +744,15 @@ module OMQ
       def set_bytes_option(opt, value)
         buf = ::FFI::MemoryPointer.from_string(value)
         L.zmq_setsockopt(@zmq_socket, opt, buf, value.bytesize)
+      end
+
+
+      def get_int_option(opt)
+        buf = ::FFI::MemoryPointer.new(:int)
+        len = ::FFI::MemoryPointer.new(:size_t)
+        len.write(:size_t, ::FFI.type_size(:int))
+        L.check!(L.zmq_getsockopt(@zmq_socket, opt, buf, len), "zmq_getsockopt")
+        buf.read_int
       end
 
 

@@ -4,6 +4,8 @@
 
 ### Added
 
+- `tcp_keepalive`, `tcp_keepalive_idle`, `tcp_keepalive_interval` and
+  `tcp_keepalive_count` map to libzmq's `ZMQ_TCP_KEEPALIVE*`.
 - `xpub_verbose` and `xpub_verboser` map to `ZMQ_XPUB_VERBOSE` and
   `ZMQ_XPUB_VERBOSER`, also when set after the socket was made.
 

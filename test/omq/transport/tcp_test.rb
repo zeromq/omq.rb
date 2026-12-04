@@ -99,6 +99,37 @@ class OMQTransportTCPTest < Minitest::Spec
     end
 
 
+    it "applies TCP keepalive options to dialed and accepted connections" do
+      Async do
+        pull = OMQ::PULL.new
+        push = OMQ::PUSH.new
+
+        [pull, push].each do |socket|
+          socket.tcp_keepalive          = true
+          socket.tcp_keepalive_idle     = 30
+          socket.tcp_keepalive_interval = 5
+          socket.tcp_keepalive_count    = 3
+        end
+
+        port = pull.bind("tcp://127.0.0.1:0").port
+        push.connect("tcp://127.0.0.1:#{port}")
+        wait_connected(push, pull)
+
+        [pull, push].each do |socket|
+          sock = socket.engine.connections.keys.first.io.io
+
+          assert sock.getsockopt(::Socket::SOL_SOCKET, ::Socket::SO_KEEPALIVE).bool
+          assert_equal 30, sock.getsockopt(::Socket::IPPROTO_TCP, ::Socket.const_get(OMQ::Transport::TCP::KEEPALIVE_IDLE)).int
+          assert_equal 5, sock.getsockopt(::Socket::IPPROTO_TCP, ::Socket::TCP_KEEPINTVL).int
+          assert_equal 3, sock.getsockopt(::Socket::IPPROTO_TCP, ::Socket::TCP_KEEPCNT).int
+        end
+      ensure
+        push&.close
+        pull&.close
+      end
+    end
+
+
     it "keeps accepting after a transient accept error" do
       Async do
         pull = OMQ::PULL.new

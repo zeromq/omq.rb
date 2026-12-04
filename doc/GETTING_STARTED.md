@@ -613,15 +613,23 @@ Key options:
 | `recv_hwm`         | 1000    | Receive high-water mark (messages)               |
 | `reconnect_interval` | 0.1  | Seconds between reconnects. A Range `min..max` backs off |
 | `max_message_size` | `nil`   | Max inbound message size. `nil` = unlimited      |
+| `tcp_keepalive`    | `nil`   | SO_KEEPALIVE on TCP connections. `nil` = OS default |
 
 Timeouts raise `IO::TimeoutError` — standard Ruby IO exceptions. The
 `read_timeout` / `write_timeout` aliases match Ruby's IO interface.
 
 Setters raise `ArgumentError` for values out of range. libzmq's `-1` is
 taken where libzmq means "no limit" by it: forever for `linger` and the
-timeouts, unlimited for `max_message_size`, the OS default for `sndbuf`
-and `rcvbuf`. A `heartbeat_interval` of 0 turns heartbeats off, also as
+timeouts, unlimited for `max_message_size`, the OS default for `sndbuf`,
+`rcvbuf`, `tcp_keepalive` and its options. A `heartbeat_interval` of 0 turns heartbeats off, also as
 in libzmq. An identity holds at most 255 bytes.
+
+With `tcp_keepalive = true`, the kernel probes an idle TCP connection
+and drops it once the peer stops answering. `tcp_keepalive_idle`,
+`tcp_keepalive_interval` (seconds) and `tcp_keepalive_count` tune the
+probes, and apply only while `tcp_keepalive` is true, like libzmq's
+`ZMQ_TCP_KEEPALIVE_*`. ZMTP heartbeats (`heartbeat_interval`) do the same
+end to end, also across proxies.
 
 ---
 

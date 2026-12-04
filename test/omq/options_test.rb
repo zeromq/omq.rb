@@ -70,5 +70,27 @@ class OMQOptionsTest < Minitest::Spec
       assert_equal 0, options.linger
       assert_equal 0, options.read_timeout
     end
+
+
+    it "takes libzmq's -1, 0 and 1 for the TCP keepalive options" do
+      options.tcp_keepalive = 1
+      assert_equal true, options.tcp_keepalive
+      options.tcp_keepalive = 0
+      assert_equal false, options.tcp_keepalive
+      options.tcp_keepalive = -1
+      assert_nil options.tcp_keepalive
+
+      %i[tcp_keepalive_idle tcp_keepalive_interval tcp_keepalive_count].each do |name|
+        options.public_send("#{name}=", 7)
+        assert_equal 7, options.public_send(name)
+
+        options.public_send("#{name}=", -1)
+        assert_nil options.public_send(name)
+
+        assert_raises(ArgumentError, name.to_s) { options.public_send("#{name}=", 0) }
+      end
+
+      assert_raises(ArgumentError) { options.tcp_keepalive = 2 }
+    end
   end
 end

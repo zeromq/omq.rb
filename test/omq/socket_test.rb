@@ -61,6 +61,10 @@ class OMQSocketTest < Minitest::Spec
           xpub_verboser: true,
           sndbuf: 1024,
           rcvbuf: 2048,
+          tcp_keepalive: true,
+          tcp_keepalive_idle: 60,
+          tcp_keepalive_interval: 10,
+          tcp_keepalive_count: 4,
           on_mute: :drop_newest,
           mechanism: mechanism,
         }

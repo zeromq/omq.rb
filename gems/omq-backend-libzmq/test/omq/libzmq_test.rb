@@ -143,6 +143,26 @@ class OMQBackendLibzmqLibzmqTest < Minitest::Spec
     end
 
 
+    it "passes the TCP keepalive options to libzmq" do
+      Async do
+        push = OMQ::PUSH.new(backend: :libzmq, linger: 0)
+        push.tcp_keepalive          = true
+        push.tcp_keepalive_idle     = 30
+        push.tcp_keepalive_interval = 5
+        push.tcp_keepalive_count    = 3
+        push.connect("tcp://127.0.0.1:1")
+
+        native = OMQ::Backend::Libzmq::Native
+        got    = [native::ZMQ_TCP_KEEPALIVE, native::ZMQ_TCP_KEEPALIVE_IDLE, native::ZMQ_TCP_KEEPALIVE_INTVL, native::ZMQ_TCP_KEEPALIVE_CNT].map do |option|
+          push.engine.__send__(:get_int_option, option)
+        end
+        assert_equal [1, 30, 5, 3], got
+      ensure
+        push&.close
+      end
+    end
+
+
     it "PUB/SUB subscribe to everything" do
       Async do
         pub = OMQ::PUB.new(backend: :libzmq)

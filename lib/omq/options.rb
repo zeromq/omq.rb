@@ -46,6 +46,10 @@ module OMQ
       @xpub_verboser         = false
       @sndbuf                = nil   # bytes, nil = OS default
       @rcvbuf                = nil   # bytes, nil = OS default
+      @tcp_keepalive          = nil  # nil = OS default, true/false
+      @tcp_keepalive_idle     = nil  # seconds, nil = OS default
+      @tcp_keepalive_interval = nil  # seconds, nil = OS default
+      @tcp_keepalive_count    = nil  # probes, nil = OS default
       @on_mute               = :block   # :block, :drop_newest, :drop_oldest
       @mechanism             = Protocol::ZMTP::Mechanism::Null.new
     end
@@ -94,6 +98,19 @@ module OMQ
     #   @return [Integer, nil] SO_SNDBUF size in bytes (nil = OS default)
     # @!attribute rcvbuf
     #   @return [Integer, nil] SO_RCVBUF size in bytes (nil = OS default)
+    # @!attribute tcp_keepalive
+    #   @return [Boolean, nil] SO_KEEPALIVE on TCP connections (nil = OS
+    #     default, like libzmq's ZMQ_TCP_KEEPALIVE -1). The other
+    #     +tcp_keepalive_*+ options apply only when this is true.
+    # @!attribute tcp_keepalive_idle
+    #   @return [Integer, nil] idle seconds before the first probe
+    #     (TCP_KEEPIDLE; nil = OS default)
+    # @!attribute tcp_keepalive_interval
+    #   @return [Integer, nil] seconds between probes (TCP_KEEPINTVL;
+    #     nil = OS default)
+    # @!attribute tcp_keepalive_count
+    #   @return [Integer, nil] unanswered probes before the connection
+    #     drops (TCP_KEEPCNT; nil = OS default)
     # @!attribute on_mute
     #   @return [Symbol] mute strategy (:block, :drop_newest, :drop_oldest)
     # @!attribute mechanism
@@ -106,6 +123,8 @@ module OMQ
                   :max_message_size,      :max_message_parts,
                   :max_peer_subscriptions,
                   :sndbuf,    :rcvbuf,
+                  :tcp_keepalive,         :tcp_keepalive_idle,
+                  :tcp_keepalive_interval, :tcp_keepalive_count,
                   :on_mute
 
     attr_accessor :router_mandatory,  :conflate,
@@ -201,6 +220,41 @@ module OMQ
     # @param value [Integer, nil] bytes; nil or -1 = OS default
     def rcvbuf=(value)
       @rcvbuf = value == -1 ? nil : count(:rcvbuf, value, min: 1)
+    end
+
+
+    # @param value [Boolean, Integer, nil] true or 1 = on, false or 0 =
+    #   off, nil or -1 = OS default
+    def tcp_keepalive=(value)
+      @tcp_keepalive =
+        case value
+        when nil, -1
+          nil
+        when true, 1
+          true
+        when false, 0
+          false
+        else
+          raise ArgumentError, "tcp_keepalive must be nil, true, false, -1, 0 or 1, got #{value.inspect}"
+        end
+    end
+
+
+    # @param value [Integer, nil] seconds; nil or -1 = OS default
+    def tcp_keepalive_idle=(value)
+      @tcp_keepalive_idle = value == -1 ? nil : count(:tcp_keepalive_idle, value, min: 1)
+    end
+
+
+    # @param value [Integer, nil] seconds; nil or -1 = OS default
+    def tcp_keepalive_interval=(value)
+      @tcp_keepalive_interval = value == -1 ? nil : count(:tcp_keepalive_interval, value, min: 1)
+    end
+
+
+    # @param value [Integer, nil] probes; nil or -1 = OS default
+    def tcp_keepalive_count=(value)
+      @tcp_keepalive_count = value == -1 ? nil : count(:tcp_keepalive_count, value, min: 1)
     end
 
 
