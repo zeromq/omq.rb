@@ -191,11 +191,24 @@ module OMQ
 
       # Dequeues one message, counted in +@pumps_waiting+ while it waits.
       #
+      # A pump back from writing yields while every queued message
+      # already has a woken pump on its way to take it. Otherwise it
+      # would take a message the queue woke another pump for, and with
+      # one message at a time (receive one, send one) that other pump
+      # would never get one. Which pump the scheduler runs first
+      # differs between selectors.
+      #
       def dequeue_waiting
-        @pumps_waiting += 1
-        @send_queue.dequeue
-      ensure
-        @pumps_waiting -= 1
+        while @pumps_waiting > 0 && !@send_queue.empty? && @send_queue.size <= @pumps_waiting
+          Async::Task.current.yield
+        end
+
+        begin
+          @pumps_waiting += 1
+          @send_queue.dequeue
+        ensure
+          @pumps_waiting -= 1
+        end
       end
 
 

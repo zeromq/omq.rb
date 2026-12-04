@@ -145,19 +145,23 @@ class OMQHeartbeatTest < Minitest::Spec
 
     it "keeps an idle connection up when heartbeat_timeout equals the interval" do
       Async do
+        # A reactor stall longer than the timeout between a PING and its
+        # PONG expires the connection, as configured. Busy CI and dev
+        # machines stall the process for over 10 ms, so the interval
+        # leaves room for that.
         rep = OMQ::REP.new.tap { |s| s.linger = 0 }
-        rep.heartbeat_interval = 0.01
+        rep.heartbeat_interval = 0.05
         port = rep.bind("tcp://127.0.0.1:0").port
 
         req = OMQ::REQ.new.tap { |s| s.linger = 0 }
-        req.heartbeat_interval = 0.01
+        req.heartbeat_interval = 0.05
         events = []
         req.monitor { |event| events << event.type }
         req.connect("tcp://127.0.0.1:#{port}")
         wait_connected(req, rep)
 
         # Only PING/PONG traffic for many heartbeat periods.
-        sleep 0.15
+        sleep 0.5
 
         refute_includes events, :disconnected
       ensure

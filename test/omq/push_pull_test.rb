@@ -108,7 +108,6 @@ class OMQPushPullTest < Minitest::Spec
       end
     end
     it "distributes across peers in recv-then-send loop (pipe pattern)" do
-      skip "flaky on CI — hangs under the GHA scheduler, passes locally" if ENV["CI"]
       Async do
         # Source → pipe_pull → pipe_push → [sink_a, sink_b]
         pipe_pull = OMQ::PULL.bind("ipc://@omq_test_pipe_in_#{$$}")
@@ -139,19 +138,23 @@ class OMQPushPullTest < Minitest::Spec
         source.close
         pipe_push.close
 
+        # Stop the readers from here: a reader that stops the barrier
+        # cancels itself first and never reaches the other one.
         counts  = { a: 0, b: 0 }
         total   = 0
+        done    = Async::Promise.new
         barrier = Async::Barrier.new
         [[:a, sink_a], [:b, sink_b]].each do |key, sink|
           barrier.async do
             loop do
               sink.receive
               counts[key] += 1
-              barrier.stop if (total += 1) >= n
+              done.resolve(true) if (total += 1) >= n
             end
           end
         end
-        barrier.wait
+        done.wait
+        barrier.stop
 
         assert_equal n, counts[:a] + counts[:b], "all messages delivered"
         assert counts[:a] > 0, "expected sink_a to receive some messages, got #{counts[:a]}"

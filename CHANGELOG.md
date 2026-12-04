@@ -83,6 +83,10 @@
 
 ### Fixed
 
+- PUSH, DEALER, REQ, SCATTER and CLIENT sent every message to one peer
+  when they sent one at a time, as a receive-one-send-one pipe does, with
+  the EPoll selector. A send pump back from writing took the message the
+  queue had woken another pump for.
 - A timed out `#receive`, `#dequeue` or `#send` raises `IO::TimeoutError`
   saying which and after how long, such as "PULL receive timed out after
   0.5 s", instead of "execution expired".
