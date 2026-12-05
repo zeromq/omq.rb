@@ -21,6 +21,11 @@
 - `#wait_readable(timeout)` waits until a message can be received and keeps
   it for `#receive`, and `#wait_writable` returns `true`. Both returned
   `true` at once.
+- JRuby: PUSH, SCATTER, DEALER, REQ, PAIR, CLIENT and CHANNEL queue sends
+  up to `send_hwm` while they have no peer, as on MRI and the Ruby engine.
+  A send before `#connect`, or after a CURVE authenticator refused the only
+  peer, blocked. `#close` returns at once and drains the queue within the
+  linger. After `#close`, `#receive` returns nil.
 
 ## [0.3.4] - 2026-12-03
 

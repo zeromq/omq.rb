@@ -77,6 +77,12 @@ module OMQ
         POLL_SECONDS = 0.005
         POLL_DURATION = Duration.ofMillis((POLL_SECONDS * 1000).to_i)
 
+        # OMQ.java blocks a send on these types while they have no pipe:
+        # before any connect, and after a handshake was refused. OMQ queues
+        # their sends per socket up to send_hwm, so a sender thread feeds
+        # OMQ.java from such a queue.
+        QUEUED_SEND_TYPES = %i[PUSH SCATTER DEALER REQ PAIR CLIENT CHANNEL].freeze
+
         attr_reader :options, :connections, :routing, :socket_type
         attr_reader :peer_connected, :all_peers_gone, :parent_task
         attr_reader :on_io_thread
@@ -152,7 +158,9 @@ module OMQ
           ensure_materialized
           msg = java_message(parts)
 
-          if (timeout = @options.write_timeout)
+          if @send_queue
+            queue_send(msg)
+          elsif (timeout = @options.write_timeout)
             ok = with_java_errors { @native.send(msg, duration_from_seconds("write_timeout", timeout)) }
             raise IO::TimeoutError, "operation timed out" unless ok
           else
@@ -171,6 +179,7 @@ module OMQ
 
           loop do
             return take_recv_sentinel if @recv_sentinels.positive?
+            return if @closed
 
             optional = with_java_errors { @native.tryReceive }
             return ruby_parts(optional.get) if optional.isPresent
@@ -205,7 +214,7 @@ module OMQ
           ensure_materialized
 
           loop do
-            return true if @recv_sentinels.positive?
+            return true if @recv_sentinels.positive? || @closed
 
             optional = with_java_errors { @native.tryReceive }
 
@@ -235,20 +244,21 @@ module OMQ
         end
 
 
+        # Returns at once. Queued sends drain within the linger on the
+        # sender thread, which then closes the native socket.
+        #
         def close
-          return if @closed
-
-          @closed = true
-          @peer_connected.resolve(nil)
-          @all_peers_gone.resolve(nil)
-          @subscriber_joined.resolve(nil)
-          with_java_errors { @native&.close }
-          @connections.clear
-          nil
+          close_with_linger(@options.linger)
         end
 
 
-        alias stop close
+        # Like {#close}, but drops queued sends, also those a {#close}
+        # still lingers on.
+        #
+        def stop
+          close_with_linger(0)
+          drop_send_queue if @send_queue
+        end
 
 
         def closed?
@@ -286,9 +296,102 @@ module OMQ
         def ensure_materialized
           return if @materialized
 
-          @native = Java.context.socket(SocketType.valueOf(@socket_type.to_s), java_options)
+          @native       = Java.context.socket(SocketType.valueOf(@socket_type.to_s), java_options)
           @materialized = true
+          start_send_thread if QUEUED_SEND_TYPES.include?(@socket_type)
           @routing.replay_pending(@native)
+        end
+
+
+        def start_send_thread
+          hwm          = @options.send_hwm.to_i
+          @send_queue  = hwm.positive? ? Thread::SizedQueue.new(hwm) : Thread::Queue.new
+          @send_thread = Thread.new { pump_send_queue }
+        end
+
+
+        def queue_send(msg)
+          queued = if @send_queue.is_a?(Thread::SizedQueue)
+            @send_queue.push(msg, timeout: @options.write_timeout)
+          else
+            @send_queue.push(msg)
+          end
+
+          raise IO::TimeoutError, "operation timed out" unless queued
+        rescue ClosedQueueError
+          raise SocketClosedError, "socket closed"
+        end
+
+
+        # Sends queued messages. After {#close}, sends what is left until
+        # the linger runs out, then closes the native socket.
+        #
+        def pump_send_queue
+          while (msg = @send_queue.pop)
+            return unless send_queued(msg)
+          end
+        rescue ::Java::IoOmq::ClosedException
+          nil
+        ensure
+          close_native if @closed
+        end
+
+
+        # OMQ.java holds the socket's operation lock while a send waits, so
+        # this waits in POLL_DURATION slices to let connect, bind and
+        # receive in between.
+        #
+        # @return [Boolean] false if the linger ran out first
+        #
+        def send_queued(msg)
+          until @native.send(msg, POLL_DURATION)
+            return false if linger_expired?
+          end
+
+          true
+        end
+
+
+        def linger_expired?
+          @linger_deadline && monotonic_time >= @linger_deadline
+        end
+
+
+        def close_with_linger(linger)
+          return if @closed
+
+          @closed = true
+          @peer_connected.resolve(nil)
+          @all_peers_gone.resolve(nil)
+          @subscriber_joined.resolve(nil)
+
+          if @send_queue
+            close_send_queue(linger)
+          else
+            close_native
+          end
+
+          @connections.clear
+          nil
+        end
+
+
+        def close_send_queue(linger)
+          @linger_deadline = monotonic_time + linger if linger.finite?
+          @send_queue.close
+          drop_send_queue if linger.zero?
+        end
+
+
+        def drop_send_queue
+          @linger_deadline = monotonic_time
+          @send_queue.clear
+          close_native
+        end
+
+
+        def close_native
+          with_java_errors { @native&.close }
         end
 
 
