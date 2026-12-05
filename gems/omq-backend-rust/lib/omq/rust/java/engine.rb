@@ -253,9 +253,10 @@ module OMQ
 
 
         # Like {#close}, but drops queued sends, also those a {#close}
-        # still lingers on.
+        # still lingers on, and closes the native socket with linger 0.
         #
         def stop
+          @stopping = true
           close_with_linger(0)
           drop_send_queue if @send_queue
         end
@@ -391,7 +392,13 @@ module OMQ
 
 
         def close_native
-          with_java_errors { @native&.close }
+          with_java_errors do
+            if @stopping
+              @native&.close(Duration::ZERO)
+            else
+              @native&.close
+            end
+          end
         end
 
 

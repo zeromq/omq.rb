@@ -305,7 +305,6 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
 
       it "stop drops queued sends instead of lingering on them" do
         skip "abstract namespace only on Linux" unless RbConfig::CONFIG["host_os"].include?("linux")
-        skip "OMQ.java can't change the linger of an open socket" if RUBY_ENGINE == "jruby"
 
         run_backend do
           endpoint    = "ipc://@omq-test-rust-stop-#{$$}"

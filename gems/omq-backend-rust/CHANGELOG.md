@@ -28,7 +28,8 @@
   linger. After `#close`, `#receive` returns nil.
 - `Socket#stop` raised `NoMethodError` on MRI and TruffleRuby: the engine
   had no `#stop`. It closes with linger 0, dropping queued sends. Needs
-  omq-rs with `Socket#close(linger:)`.
+  omq-rs with `Socket#close(linger:)`. On JRuby, `#stop` closes OMQ.java
+  with linger 0 too, which needs OMQ.java with `Socket.close(Duration)`.
 
 ## [0.3.4] - 2026-12-03
 
