@@ -303,6 +303,30 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
       end
 
 
+      it "stop drops queued sends instead of lingering on them" do
+        skip "abstract namespace only on Linux" unless RbConfig::CONFIG["host_os"].include?("linux")
+        skip "OMQ.java can't change the linger of an open socket" if RUBY_ENGINE == "jruby"
+
+        run_backend do
+          endpoint    = "ipc://@omq-test-rust-stop-#{$$}"
+          push        = OMQ::PUSH.new(backend: BACKEND)
+          push.linger = 30
+          push.connect(endpoint)
+
+          push << "dropped"
+          push.stop
+          pull              = OMQ::PULL.new(backend: BACKEND)
+          pull.recv_timeout = 0.5
+          pull.bind(endpoint)
+
+          assert push.closed?
+          assert_raises(IO::TimeoutError) { pull.receive }
+        ensure
+          pull&.close
+        end
+      end
+
+
       it "delivers queued sends to a peer that binds while close lingers" do
         skip "abstract namespace only on Linux" unless RbConfig::CONFIG["host_os"].include?("linux")
 

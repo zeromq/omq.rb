@@ -26,6 +26,9 @@
   A send before `#connect`, or after a CURVE authenticator refused the only
   peer, blocked. `#close` returns at once and drains the queue within the
   linger. After `#close`, `#receive` returns nil.
+- `Socket#stop` raised `NoMethodError` on MRI and TruffleRuby: the engine
+  had no `#stop`. It closes with linger 0, dropping queued sends. Needs
+  omq-rs with `Socket#close(linger:)`.
 
 ## [0.3.4] - 2026-12-03
 
