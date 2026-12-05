@@ -45,6 +45,45 @@ class OMQBackendLibzmqLibzmqTest < Minitest::Spec
       end
     end
 
+    it "stop drops queued sends instead of lingering on them" do
+      skip "abstract namespace only on Linux" unless RUBY_PLATFORM =~ /linux/
+
+      Async do
+        endpoint = "ipc://@omq-test-libzmq-stop-#{$$}"
+        push     = OMQ::PUSH.new(backend: :libzmq, linger: 30)
+        push.connect(endpoint)
+
+        push.send("dropped")
+        push.stop
+        pull              = OMQ::PULL.new(backend: :libzmq)
+        pull.recv_timeout = 0.5
+        pull.bind(endpoint)
+
+        assert push.closed?
+        assert_raises(IO::TimeoutError) { pull.receive }
+      ensure
+        pull&.close
+      end
+    end
+
+
+    it "stop cuts short a close that lingers on queued sends" do
+      skip "abstract namespace only on Linux" unless RUBY_PLATFORM =~ /linux/
+
+      Async do |task|
+        push = OMQ::PUSH.new(backend: :libzmq, linger: 30, send_hwm: 1)
+        push.connect("ipc://@omq-test-libzmq-stop-close-#{$$}")
+        5.times { |i| push.send("queued #{i}") }
+
+        closer = task.async { push.close }
+        push.stop
+
+        task.with_timeout(5) { closer.wait }
+        assert push.closed?
+      end
+    end
+
+
     it "waits for a message with wait_readable and leaves it for receive" do
       Async do
         pull = OMQ::PULL.new(backend: :libzmq)

@@ -228,7 +228,7 @@ module OMQ
         if @io_thread
           @cmd_queue.push([:stop])
           wake_io_thread
-          linger = @options.linger
+          linger = effective_linger
           if linger.nil?
             @io_thread.join
           elsif linger.zero?
@@ -245,6 +245,18 @@ module OMQ
         @recv_signal_w&.close rescue nil
         @wake_r&.close rescue nil
         @wake_w&.close rescue nil
+      end
+
+
+      # Like {#close}, but drops queued sends and closes with LINGER 0. Also
+      # cuts short a {#close} that still lingers on queued sends.
+      #
+      # @return [void]
+      def stop
+        @stopping = true
+        return close unless @closed
+
+        wake_io_thread
       end
 
 
@@ -425,9 +437,16 @@ module OMQ
         # after apply_options ran in initialize) and zmq_close uses it to
         # flush libzmq's own queue to TCP.
         drain_sends_with_deadline(zmq_fd_io, shutdown_deadline) rescue nil
-        set_int_option(L::ZMQ_LINGER, Engine.linger_to_zmq_ms(@options.linger)) rescue nil
+        set_int_option(L::ZMQ_LINGER, Engine.linger_to_zmq_ms(effective_linger)) rescue nil
         zmq_fd_io&.close rescue nil
         L.zmq_close(@zmq_socket)
+      end
+
+
+      # @return [Numeric, nil] the linger {#close} honors; 0 after {#stop}
+      #
+      def effective_linger
+        @stopping ? 0 : @options.linger
       end
 
 
@@ -435,7 +454,7 @@ module OMQ
       # for infinite, or the current clock for "drop immediately".
       #
       def shutdown_deadline
-        linger = @options.linger
+        linger = effective_linger
         return nil if linger.nil?
         now = Async::Clock.now
         return now if linger.zero?
@@ -448,6 +467,8 @@ module OMQ
       #
       def drain_sends_with_deadline(zmq_fd_io, deadline)
         loop do
+          break if @stopping
+
           drain_sends
           break if @pending_send.nil? && @send_queue.empty?
           if deadline
