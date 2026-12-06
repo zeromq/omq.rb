@@ -260,6 +260,29 @@ class OMQSocketTest < Minitest::Spec
           pull&.close
         end
       end
+
+
+      it "can be passed back to connect, disconnect and unbind" do
+        Async do
+          pull        = OMQ::PULL.bind("tcp://127.0.0.1:0")
+          pull.linger = 0
+          push        = OMQ::PUSH.new
+          push.linger = 0
+
+          push.connect(pull.last_endpoint)
+          push << "x"
+          assert_equal ["x"], pull.receive
+
+          push.disconnect(pull.last_endpoint)
+          pull.unbind(pull.last_endpoint)
+
+          assert_equal 0, push.connection_count
+          assert_empty pull.engine.listeners
+        ensure
+          push&.close
+          pull&.close
+        end
+      end
     end
 
 

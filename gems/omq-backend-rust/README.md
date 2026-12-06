@@ -72,7 +72,7 @@ On JRuby, OMQ.java's JNI callback threads require the platform jar on the JVM
 `CLASSPATH`. For example:
 
 ```sh
-CLASSPATH="$HOME/.m2/repository/io/github/paddor/omq-java/0.6.5/omq-java-0.6.5-linux-x86_64.jar" jruby app.rb
+CLASSPATH="$HOME/.m2/repository/io/github/paddor/omq-java/0.6.6/omq-java-0.6.6-linux-x86_64.jar" jruby app.rb
 ```
 
 Without it, configuring a CURVE authenticator raises `ArgumentError` before

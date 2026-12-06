@@ -13,7 +13,8 @@
   and with `xpub_verboser` every cancel too.
 - `Socket#last_endpoint` returns what the last `#bind` or `#connect`
   returned, like libzmq's `ZMQ_LAST_ENDPOINT`, so a socket made with
-  `.bind("tcp://127.0.0.1:0")` can tell its port.
+  `.bind("tcp://127.0.0.1:0")` can tell its port. `#bind`, `#connect`,
+  `#disconnect` and `#unbind` take that URI as well as a String.
 - `#receive(timeout:)` and `#send(message, timeout:)` take a timeout for
   one call, overriding `read_timeout`/`write_timeout`. `timeout: 0` is
   libzmq's `ZMQ_DONTWAIT`.

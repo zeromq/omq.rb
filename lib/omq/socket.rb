@@ -122,7 +122,7 @@ module OMQ
 
     # Binds to an endpoint.
     #
-    # @param endpoint [String]
+    # @param endpoint [String, URI::Generic]
     # @param parent [#async, nil] Async parent for the socket's task tree.
     #   Accepts any object that responds to +#async+ — +Async::Task+,
     #   +Async::Barrier+, +Async::Semaphore+. When given, every task
@@ -135,39 +135,39 @@ module OMQ
     #
     def bind(endpoint, parent: nil, **opts)
       ensure_parent_task(parent: parent)
-      @last_endpoint = Reactor.run { @engine.bind(endpoint, **opts) } # TODO: use timeout?
+      @last_endpoint = Reactor.run { @engine.bind(endpoint.to_s, **opts) } # TODO: use timeout?
     end
 
 
     # Connects to an endpoint.
     #
-    # @param endpoint [String]
+    # @param endpoint [String, URI::Generic]
     # @param parent [#async, nil] see {#bind}.
     # @return [URI::Generic] parsed endpoint URI
     #
     def connect(endpoint, parent: nil, **opts)
       ensure_parent_task(parent: parent)
-      @last_endpoint = Reactor.run { @engine.connect(endpoint, **opts) } # TODO: use timeout?
+      @last_endpoint = Reactor.run { @engine.connect(endpoint.to_s, **opts) } # TODO: use timeout?
     end
 
 
     # Disconnects from an endpoint.
     #
-    # @param endpoint [String]
+    # @param endpoint [String, URI::Generic]
     # @return [void]
     #
     def disconnect(endpoint)
-      Reactor.run { @engine.disconnect(endpoint) } # TODO: use timeout?
+      Reactor.run { @engine.disconnect(endpoint.to_s) } # TODO: use timeout?
     end
 
 
     # Unbinds from an endpoint.
     #
-    # @param endpoint [String]
+    # @param endpoint [String, URI::Generic]
     # @return [void]
     #
     def unbind(endpoint)
-      Reactor.run { @engine.unbind(endpoint) } # TODO: use timeout?
+      Reactor.run { @engine.unbind(endpoint.to_s) } # TODO: use timeout?
     end
 
 

@@ -275,6 +275,81 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
     end
 
 
+    describe "send queue" do
+      [
+        [OMQ::PUSH,   OMQ::PULL,   ["early"]],
+        [OMQ::DEALER, OMQ::ROUTER, ["early"]],
+        [OMQ::REQ,    OMQ::REP,    ["early"]],
+        [OMQ::PAIR,   OMQ::PAIR,   ["early"]],
+      ].each do |sender_type, receiver_type, expected|
+        it "queues #{sender_type.name} sends made before connect" do
+          run_backend do
+            sender              = sender_type.new(backend: BACKEND)
+            sender.send_timeout = 1
+
+            sender << "early"
+            receiver = receiver_type.new(backend: BACKEND)
+            port     = bind_port(receiver)
+            sender.connect("tcp://127.0.0.1:#{port}")
+
+            message = receiver.receive
+            message = message.drop(1) if receiver_type == OMQ::ROUTER
+            assert_equal expected, message
+          ensure
+            sender&.close
+            receiver&.close
+          end
+        end
+      end
+
+
+      it "stop drops queued sends instead of lingering on them" do
+        skip "abstract namespace only on Linux" unless RbConfig::CONFIG["host_os"].include?("linux")
+
+        run_backend do
+          endpoint    = "ipc://@omq-test-rust-stop-#{$$}"
+          push        = OMQ::PUSH.new(backend: BACKEND)
+          push.linger = 30
+          push.connect(endpoint)
+
+          push << "dropped"
+          push.stop
+          pull              = OMQ::PULL.new(backend: BACKEND)
+          pull.recv_timeout = 0.5
+          pull.bind(endpoint)
+
+          assert push.closed?
+          assert_raises(IO::TimeoutError) { pull.receive }
+        ensure
+          pull&.close
+        end
+      end
+
+
+      it "delivers queued sends to a peer that binds while close lingers" do
+        skip "abstract namespace only on Linux" unless RbConfig::CONFIG["host_os"].include?("linux")
+
+        run_backend do |task|
+          endpoint    = "ipc://@omq-test-rust-linger-#{$$}"
+          push        = OMQ::PUSH.new(backend: BACKEND)
+          push.linger = 5
+          push.connect(endpoint)
+
+          push << "late"
+          closer = task.async { push.close }
+          pull   = OMQ::PULL.new(backend: BACKEND)
+          pull.bind(endpoint)
+
+          assert_equal ["late"], pull.receive
+          closer.wait
+        ensure
+          push&.close
+          pull&.close
+        end
+      end
+    end
+
+
     describe "PUSH/PULL" do
       it "sends and receives a single message" do
         run_backend do

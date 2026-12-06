@@ -8,7 +8,7 @@ module OMQ
   end
 
   module Rust
-    OMQ_JAVA_VERSION = "0.6.5"
+    OMQ_JAVA_VERSION = "0.6.6"
     OMQ_JAVA_CLASSIFIERS = [
       "linux-aarch64",
       "linux-x86_64",

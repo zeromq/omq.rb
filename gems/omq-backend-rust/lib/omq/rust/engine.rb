@@ -148,15 +148,18 @@ module OMQ
 
 
       def close
-        return if @closed
+        close_socket(linger: nil)
+      end
 
-        @closed = true
-        @peer_connected.resolve(nil) unless @peer_connected.resolved?
-        @all_peers_gone.resolve(nil) unless @all_peers_gone.resolved?
-        @subscriber_joined.resolve(nil) unless @subscriber_joined.resolved?
-        FdWatcher.unwatch_owner(self) unless Reactor.native_fiber_scheduler?
-        @socket&.close
-        @monitor_task&.stop
+
+      # Like {#close}, but drops queued sends instead of lingering on them.
+      #
+      # NOTE: After a {#close} that still lingers, this does nothing. That
+      # close took the omq-rs socket and waits out the configured linger.
+      # The Ruby and libzmq engines cut such a close short.
+      #
+      def stop
+        close_socket(linger: 0)
       end
 
 
@@ -193,6 +196,27 @@ module OMQ
 
 
       private
+
+
+      # @param linger [Numeric, nil] overrides the configured linger
+      #
+      def close_socket(linger:)
+        return if @closed
+
+        @closed = true
+        @peer_connected.resolve(nil) unless @peer_connected.resolved?
+        @all_peers_gone.resolve(nil) unless @all_peers_gone.resolved?
+        @subscriber_joined.resolve(nil) unless @subscriber_joined.resolved?
+        FdWatcher.unwatch_owner(self) unless Reactor.native_fiber_scheduler?
+
+        if linger
+          @socket&.close(linger: linger)
+        else
+          @socket&.close
+        end
+
+        @monitor_task&.stop
+      end
 
 
       def ensure_materialized

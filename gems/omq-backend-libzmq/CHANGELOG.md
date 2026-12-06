@@ -17,6 +17,9 @@
 ### Fixed
 
 - `Socket#closed?` raised `NoMethodError`: the engine had no `#closed?`.
+- `Socket#stop` raised `NoMethodError`: the engine had no `#stop`. It drops
+  queued sends, closes with `ZMQ_LINGER` 0, and cuts short a `#close` that
+  still lingers.
 - `#wait_readable(timeout)` waits until a message can be received and keeps
   it for `#receive`, and `#wait_writable` returns `true` (sends never
   block). Both returned `true` at once.
