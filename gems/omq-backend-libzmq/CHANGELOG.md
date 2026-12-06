@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-06
+
 ### Added
 
 - `tcp_keepalive`, `tcp_keepalive_idle`, `tcp_keepalive_interval` and
@@ -11,6 +13,7 @@
 
 ### Changed
 
+- Require omq 0.31.0.
 - ROUTER sockets set `ZMQ_ROUTER_HANDOVER`, so a newer peer takes over an
   identity, as in the Ruby engine. libzmq kept the first peer.
 

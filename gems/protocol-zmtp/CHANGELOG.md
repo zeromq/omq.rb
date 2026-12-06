@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.11.2] - 2026-12-06
+
 ### Fixed
 
 - `Connection#linger_close` gives up at its timeout when a writer is blocked
