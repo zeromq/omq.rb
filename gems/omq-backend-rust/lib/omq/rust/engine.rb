@@ -154,6 +154,10 @@ module OMQ
 
       # Like {#close}, but drops queued sends instead of lingering on them.
       #
+      # NOTE: After a {#close} that still lingers, this does nothing. That
+      # close took the omq-rs socket and waits out the configured linger.
+      # The Ruby and libzmq engines cut such a close short.
+      #
       def stop
         close_socket(linger: 0)
       end

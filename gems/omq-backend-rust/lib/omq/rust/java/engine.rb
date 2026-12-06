@@ -255,6 +255,12 @@ module OMQ
         # Like {#close}, but drops queued sends, also those a {#close}
         # still lingers on, and closes the native socket with linger 0.
         #
+        # NOTE: This can't cut short an OMQ.java close already running with
+        # the configured linger, because that close took the native handle.
+        # {#close} starts one at once for types outside QUEUED_SEND_TYPES,
+        # and the sender thread starts one once it has drained the queue.
+        # The Ruby and libzmq engines cut such a close short.
+        #
         def stop
           @stopping = true
           close_with_linger(0)
