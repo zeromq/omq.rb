@@ -1051,6 +1051,19 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
 
 
     describe "IPC transport" do
+      # An XPUB that reports every subscribe, so a test can publish once each
+      # forked subscriber's subscription arrived.
+      #
+      def fork_subscribers_pub(endpoint)
+        pub              = OMQ::XPUB.new(backend: BACKEND)
+        pub.linger       = 0
+        pub.recv_timeout = 3
+        pub.xpub_verbose = true
+        pub.bind(endpoint)
+        pub
+      end
+
+
       it "sends over Unix socket" do
         run_backend do
           path = "/tmp/omq-rust-test-#{$$}.sock"
@@ -1079,9 +1092,7 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
         ready_r, ready_w = IO.pipe
         result_r, result_w = IO.pipe
         children = []
-        pub = OMQ::PUB.new(backend: BACKEND)
-        pub.linger = 0
-        pub.bind(endpoint)
+        pub = fork_subscribers_pub(endpoint)
 
         n.times do |i|
           children << fork do
@@ -1112,7 +1123,7 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
         result_w.close
         assert_equal "R" * n, Timeout.timeout(3) { ready_r.read(n) }
 
-        sleep 0.5
+        n.times { assert_equal ["\x01".b], pub.receive }
         10.times { |i| pub << "msg-#{i}" }
 
         result = +""
@@ -1148,9 +1159,7 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
         ready_r, ready_w = IO.pipe
         result_r, result_w = IO.pipe
         children = []
-        pub = OMQ::PUB.new(backend: BACKEND)
-        pub.linger = 0
-        pub.bind(endpoint)
+        pub = fork_subscribers_pub(endpoint)
 
         n.times do |i|
           children << fork do
@@ -1179,6 +1188,7 @@ class OMQBackendRustRustBackendTest < Minitest::Spec
         result_w.close
         assert_equal "R" * n, Timeout.timeout(3) { ready_r.read(n) }
 
+        n.times { assert_equal ["\x01".b], pub.receive }
         10.times { |i| pub << "msg-#{i}" }
 
         result = +""
