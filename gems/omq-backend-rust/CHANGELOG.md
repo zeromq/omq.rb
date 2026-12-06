@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-06
+
 ### Added
 
 - `tcp_keepalive`, `tcp_keepalive_idle`, `tcp_keepalive_interval` and
@@ -11,9 +13,9 @@
 
 ### Changed
 
-- Require omq-rs 0.3.9, and OMQ.java 0.6.6 on JRuby. XPUB reports a
-  prefix's first subscribe and last cancel among its peers, like the Ruby
-  engine, instead of every one.
+- Require omq 0.31.0 and omq-rs 0.3.9, and OMQ.java 0.6.6 on JRuby. XPUB
+  reports a prefix's first subscribe and last cancel among its peers, like
+  the Ruby engine, instead of every one.
 - JRuby on Linux ARM uses OMQ.java's `linux-aarch64` jar.
 
 ### Fixed

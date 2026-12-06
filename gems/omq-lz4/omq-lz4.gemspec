@@ -18,6 +18,6 @@ Gem::Specification.new do |s|
 
   s.files = Dir["lib/**/*.rb", "README.md", "CHANGELOG.md", "LICENSE"]
 
-  s.add_dependency "omq",    "~> 0.30", ">= 0.30.2"
+  s.add_dependency "omq",    "~> 0.31"
   s.add_dependency "lz4rip", "~> 0.4.0"
 end

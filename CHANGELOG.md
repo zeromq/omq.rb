@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-06
+
 ### Added
 
 - `tcp_keepalive`, `tcp_keepalive_idle`, `tcp_keepalive_interval` and
@@ -81,6 +83,8 @@
   `#close` would. It stayed open, with its connections and tasks, until
   its reactor or the process exited. A socket made with an explicit
   `parent:` is left to that parent.
+- Require protocol-zmtp 0.11.2. Its `Connection#linger_close` gives up at
+  its timeout when a writer is blocked on a peer that stopped reading.
 
 ### Fixed
 
