@@ -11,7 +11,7 @@
 
 ### Changed
 
-- Require omq-rs 0.3.8, and OMQ.java 0.6.5 on JRuby. XPUB reports a
+- Require omq-rs 0.3.9, and OMQ.java 0.6.6 on JRuby. XPUB reports a
   prefix's first subscribe and last cancel among its peers, like the Ruby
   engine, instead of every one.
 - JRuby on Linux ARM uses OMQ.java's `linux-aarch64` jar.
@@ -27,9 +27,8 @@
   peer, blocked. `#close` returns at once and drains the queue within the
   linger. After `#close`, `#receive` returns nil.
 - `Socket#stop` raised `NoMethodError` on MRI and TruffleRuby: the engine
-  had no `#stop`. It closes with linger 0, dropping queued sends. Needs
-  omq-rs with `Socket#close(linger:)`. On JRuby, `#stop` closes OMQ.java
-  with linger 0 too, which needs OMQ.java with `Socket.close(Duration)`.
+  had no `#stop`. It closes with linger 0, dropping queued sends. On
+  JRuby, `#stop` closes OMQ.java with linger 0 too.
 
 ## [0.3.4] - 2026-12-03
 
