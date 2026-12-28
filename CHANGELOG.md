@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Two peers that send each other more than the socket buffers hold no
+  longer stall for good. A read waited for the connection's blocked write,
+  so with both sides writing, neither read any more. DEALER, ROUTER, PAIR,
+  CHANNEL, CLIENT, SERVER and PEER were affected over TCP and IPC.
+
 ## [0.31.0] - 2026-12-06
 
 ### Added

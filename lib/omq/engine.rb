@@ -726,7 +726,7 @@ module OMQ
         done      = Async::Promise.new
         transport = endpoint ? transport_for(endpoint) : nil
         lifecycle = ConnectionLifecycle.new(self, endpoint: endpoint, done: done, transport: transport, dialed: !as_server)
-        lifecycle.handshake!(io, as_server: as_server)
+        lifecycle.handshake!(Transport::Stream.for(io), as_server: as_server)
         done.wait
       rescue Async::Stop, Async::Cancel
         # socket barrier stopped — cascade teardown

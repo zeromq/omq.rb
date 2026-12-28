@@ -261,7 +261,7 @@ module OMQ
           TCP.reject_self_connect!(sock)
           TCP.apply_socket_options(sock, @engine.options)
 
-          @engine.handle_connected(IO::Stream::Buffered.wrap(sock), endpoint: @endpoint)
+          @engine.handle_connected(Stream.wrap(sock), endpoint: @endpoint)
         end
 
       end
@@ -313,7 +313,7 @@ module OMQ
                 client, _addr = server.accept
                 TCP.apply_socket_options(client, @engine.options)
                 Async::Task.current.defer_stop do
-                  yield IO::Stream::Buffered.wrap(client)
+                  yield Stream.wrap(client)
                 end
               rescue *AcceptLoop::RECOVERABLE_ERRORS => error
                 client&.close rescue nil

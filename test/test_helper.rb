@@ -68,6 +68,13 @@ ensure
 end
 
 
+# Runs other tasks until the block returns true, for state that nothing
+# signals. The per-test timeout ends a wait that never comes true.
+def wait_until
+  sleep 0.001 until yield
+end
+
+
 # Runs +script+ in a fresh Ruby process with OMQ loaded. Output is
 # stdout and stderr together.
 #

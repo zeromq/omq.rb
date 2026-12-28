@@ -57,6 +57,30 @@ class OMQStressTest < Minitest::Spec
       end
     end
 
+    it "keeps reading while both peers' sends wait for the other to read" do
+      n    = 100
+      body = "x" * 65_536
+
+      Async do |task|
+        a = OMQ::DEALER.new(nil, send_hwm: 0, recv_hwm: 2)
+        b = OMQ::DEALER.new(nil, send_hwm: 0, recv_hwm: 2)
+        [a, b].each { |s| s.sndbuf = s.rcvbuf = 65_536 }
+        b.connect("tcp://127.0.0.1:#{a.bind("tcp://127.0.0.1:0").port}")
+        wait_connected(a, b)
+
+        # Queue it all, so both send pumps fill the socket buffers.
+        n.times { [a, b].each { |s| s << body } }
+        wait_until { [a, b].all? { |s| s.engine.connections.each_key.all? { |c| c.writing? && c.reading_paused? } } }
+
+        counts = [a, b].map { |s| task.async { n.times.count { s.receive } } }.map(&:wait)
+        assert_equal [n, n], counts
+      ensure
+        a&.stop
+        b&.stop
+      end
+    end
+
+
     it "handles multiple concurrent DEALER connections to ROUTER" do
       n_dealers = 5
       n_msgs    = 100
