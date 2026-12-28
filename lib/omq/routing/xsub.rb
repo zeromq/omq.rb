@@ -4,9 +4,10 @@ module OMQ
   module Routing
     # XSUB socket routing: like SUB but subscriptions sent as data messages.
     #
-    # Subscriptions are sent as data frames: \x01 + prefix for subscribe,
-    # \x00 + prefix for unsubscribe. Each connected PUB gets its own send
-    # queue so subscription commands are delivered independently per peer.
+    # Subscriptions are sent as messages of one frame: \x01 + prefix for
+    # subscribe, \x00 + prefix for unsubscribe. Any other message goes to
+    # every publisher as it is, and an XPUB receives it. Each connected PUB
+    # gets its own send queue so they are delivered independently per peer.
     #
     class XSub
       include ClosableQueues
@@ -67,7 +68,7 @@ module OMQ
       end
 
 
-      # Enqueues a subscription command (fan-out to all connected PUBs).
+      # Enqueues a subscription or message for all connected PUBs.
       #
       # @param parts [Array<String>]
       #
@@ -76,7 +77,7 @@ module OMQ
       # out only when the last subscription to its prefix is gone.
       #
       def enqueue(parts)
-        return unless track_subscription(parts.first)
+        return if subscription?(parts) && !track_subscription(parts.first)
 
         @connections.to_a.each do |conn|
           Routing.enqueue_to_peer(@conn_queues[conn], parts)
@@ -94,14 +95,23 @@ module OMQ
       private
 
 
-      # Updates the subscription table for an outgoing message.
+      # @param parts [Array<String>]
+      # @return [Boolean] whether it's a single 0x01/0x00 + prefix frame
       #
-      # @param frame [String, nil] first frame: 0x01/0x00 + prefix
-      # @return [Boolean] whether to forward the message to the peers
+      def subscription?(parts)
+        return false unless parts.size == 1
+
+        flag = parts.first.getbyte(0)
+        flag == 0x01 || flag == 0x00
+      end
+
+
+      # Updates the subscription table for an outgoing subscription.
+      #
+      # @param frame [String] 0x01/0x00 + prefix
+      # @return [Boolean] whether to forward it to the peers
       #
       def track_subscription(frame)
-        return true if frame.nil? || frame.empty?
-
         prefix = frame.byteslice(1..).b
 
         case frame.getbyte(0)
@@ -119,8 +129,6 @@ module OMQ
 
           @subscriptions.delete(prefix)
           true
-        else
-          true
         end
       end
 
@@ -135,21 +143,19 @@ module OMQ
 
           loop do
             parts = q.dequeue or break # queue closed: peer gone
-            @engine.sending_batch { forward_subscription(conn, parts.first&.b) }
+            @engine.sending_batch { forward(conn, parts) }
           end
         end
       end
 
 
-      # Sends a queued 0x01/0x00 + prefix frame on; drops anything else.
+      # Sends a queued subscription or message on.
       #
-      def forward_subscription(conn, frame)
-        return if frame.nil? || frame.empty?
+      def forward(conn, parts)
+        return conn.send_message(parts) unless subscription?(parts)
 
-        flag = frame.getbyte(0)
-        return unless flag == 0x01 || flag == 0x00
-
-        write_subscription(conn, flag, frame.byteslice(1..) || "".b)
+        frame = parts.first.b
+        write_subscription(conn, frame.getbyte(0), frame.byteslice(1..))
       end
 
 

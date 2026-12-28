@@ -149,21 +149,46 @@ module OMQ
       end
 
 
+      # Called for a message from a peer that is no subscription: what an
+      # XSUB sends upstream. XPUB overrides it to receive them.
+      #
+      # @param parts [Array<String>]
+      #
+      def on_message(parts)
+      end
+
+
+      # Reads subscriptions, as ZMTP 3.1 commands or as messages of one
+      # frame, and hands every other message to {#on_message}.
+      #
       def start_subscription_listener(conn)
         @engine.spawn_conn_pump_task(conn, annotation: "subscription listener") do
           loop do
-            frame = conn.read_frame
+            parts = conn.receive_message { |frame| apply_subscription(conn, frame) }
+            next if parts.size == 1 && apply_subscription(conn, Protocol::ZMTP::Codec::Frame.new(parts.first))
 
-            case Protocol::ZMTP::Codec::Subscription.parse(frame)
-            in [:subscribe, prefix]
-              on_subscribe(conn, prefix)
-            in [:cancel, prefix]
-              on_cancel(conn, prefix)
-            else
-              next
-            end
+            on_message(parts)
           end
         end
+      end
+
+
+      # @param frame [Protocol::ZMTP::Codec::Frame]
+      # @return [Boolean] false if +frame+ is no subscription
+      #
+      def apply_subscription(conn, frame)
+        action, prefix = Protocol::ZMTP::Codec::Subscription.parse(frame)
+
+        case action
+        when :subscribe
+          on_subscribe(conn, prefix)
+        when :cancel
+          on_cancel(conn, prefix)
+        else
+          return false
+        end
+
+        true
       end
 
 

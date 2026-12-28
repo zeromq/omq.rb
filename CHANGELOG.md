@@ -32,6 +32,9 @@
 - `OMQ.poll` and `#wait_readable` report no input on a REP that owes a reply,
   or on a REQ before its request, like libzmq. They raised `StateError`. And
   finding a message no longer lets the socket send before it received that.
+- An XSUB sends messages that are no subscriptions to every publisher, and an
+  XPUB receives them, like in libzmq. They were dropped, and later parts of
+  such a message that start with a 0 or 1 byte changed the subscriptions.
 
 ## [0.31.0] - 2026-12-06
 

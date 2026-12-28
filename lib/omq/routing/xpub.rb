@@ -11,8 +11,8 @@ module OMQ
     # +xpub_verbose+ (every subscribe) or +xpub_verboser+ (every cancel
     # too) is set.
     #
-    # The recv_queue is a simple bounded queue because messages come from
-    # subscription commands, not from peer data pumps.
+    # Messages an XSUB sends that are no subscriptions arrive too, as they
+    # are.
     #
     class XPub
       include FanOut
@@ -84,6 +84,12 @@ module OMQ
 
         first = added && (@topic_peers[prefix] += 1) == 1
         @recv_queue.enqueue(["\x01#{prefix}".b]) if first || verbose_subscribes?
+      end
+
+
+      def on_message(parts)
+        parts.each(&:freeze)
+        @recv_queue.enqueue(parts.freeze)
       end
 
 
