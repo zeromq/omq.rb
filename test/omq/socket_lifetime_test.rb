@@ -210,7 +210,9 @@ class OMQSocketLifetimeTest < Minitest::Spec
         conn = Protocol::ZMTP::Connection.new(IO::Stream::Buffered.wrap(sock), socket_type: "SUB", as_server: true)
         conn.handshake!
         conn.send_command(Protocol::ZMTP::Codec::Command.subscribe(""))
-        sock
+        sleep
+      ensure
+        sock&.close
       end
 
       output, status = run_script(<<~RUBY)
@@ -224,7 +226,8 @@ class OMQSocketLifetimeTest < Minitest::Spec
       refute_nil status, "process hung:\n#{output}"
       assert_predicate status, :success?, output
     ensure
-      peer&.value&.close
+      # The script may have failed before it connected: don't wait for it.
+      peer&.kill&.join
       server&.close
     end
 
