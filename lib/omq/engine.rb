@@ -401,6 +401,15 @@ module OMQ
     end
 
 
+    # @param scheme [String] e.g. "udp"
+    # @return [Boolean] true if this socket connects to an endpoint of
+    #   that transport
+    #
+    def dials?(scheme)
+      @dialers.each_key.any? { |endpoint| endpoint.start_with?("#{scheme}://") }
+    end
+
+
     # Drops the send queue a routing strategy keeps for a dialed
     # endpoint between connections (ROUTER, SERVER, PEER).
     #

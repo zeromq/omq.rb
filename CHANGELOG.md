@@ -21,6 +21,10 @@
 - A failed send no longer loses messages the peer sent before it closed and
   that weren't read yet, e.g. behind a full receive queue. The connection now
   ends once its input is read, like in libzmq.
+- One DISH that stops reading no longer holds up the others and the RADIO.
+  Each DISH now has a send queue of its own, and a full one drops, unless
+  `on_mute` is `:block`. RADIO also blocked after `send_hwm` messages while
+  no DISH was connected.
 
 ## [0.31.0] - 2026-12-06
 
