@@ -35,6 +35,8 @@
 - An XSUB sends messages that are no subscriptions to every publisher, and an
   XPUB receives them, like in libzmq. They were dropped, and later parts of
   such a message that start with a 0 or 1 byte changed the subscriptions.
+- `#connect` raises `ArgumentError` for an `ipc://` path too long for a socket
+  address, like `#bind`. It returned, and the socket died soon after.
 
 ## [0.31.0] - 2026-12-06
 
