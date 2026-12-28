@@ -69,6 +69,21 @@ module OMQ
     end
 
 
+    # Longest RADIO/DISH group name in bytes, as in libzmq. A UDP
+    # datagram has one byte for its length.
+    MAX_GROUP_SIZE = 255
+
+
+    # @param group [String]
+    # @raise [ArgumentError] if no message can carry +group+
+    #
+    def self.check_group!(group)
+      return if group.bytesize <= MAX_GROUP_SIZE
+
+      raise ArgumentError, "group name of #{group.bytesize} bytes, more than #{MAX_GROUP_SIZE}"
+    end
+
+
     # Builds a send or recv queue based on the mute strategy.
     #
     # @param hwm [Integer] high water mark

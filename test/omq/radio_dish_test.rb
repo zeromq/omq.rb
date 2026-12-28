@@ -102,6 +102,24 @@ class OMQRadioDishTest < Minitest::Spec
       end
     end
 
+    it "refuses group names over 255 bytes, which no message can carry" do
+      Async do
+        radio = OMQ::RADIO.new
+        dish  = OMQ::DISH.new
+
+        assert_raises(ArgumentError) { dish.join("ä" * 128) }
+        assert_raises(ArgumentError) { radio.publish("g" * 256, "body") }
+        assert_raises(ArgumentError) { radio.send("body", group: "g" * 256) }
+
+        dish.join("g" * 255)
+        radio.publish("g" * 255, "body")
+      ensure
+        radio&.close
+        dish&.close
+      end
+    end
+
+
     it "serves other peers while one stops reading" do
       Async do |task|
         radio        = OMQ::RADIO.new

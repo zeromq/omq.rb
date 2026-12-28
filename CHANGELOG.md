@@ -37,6 +37,8 @@
   such a message that start with a 0 or 1 byte changed the subscriptions.
 - `#connect` raises `ArgumentError` for an `ipc://` path too long for a socket
   address, like `#bind`. It returned, and the socket died soon after.
+- `RADIO#publish` and `DISH#join` raise `ArgumentError` for a group name over
+  255 bytes, libzmq's limit. Over UDP, a longer one garbled the datagram.
 
 ## [0.31.0] - 2026-12-06
 

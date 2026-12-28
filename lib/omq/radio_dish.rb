@@ -43,6 +43,8 @@ module OMQ
     #
     def publish(group, body)
       parts = frozen_parts([group, body])
+      Routing.check_group!(parts.first)
+
       Reactor.run timeout: @options.write_timeout do
         @engine.enqueue_send(parts)
       end
@@ -102,6 +104,7 @@ module OMQ
     # @return [void]
     #
     def join(group)
+      Routing.check_group!(group)
       @engine.routing.join(group)
     end
 
