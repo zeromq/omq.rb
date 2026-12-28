@@ -122,8 +122,15 @@ module OMQ
       end
 
 
+      # Takes +route+'s id away. A dialed peer with the same id that is
+      # down gets it back, so sends wait for its redial.
+      #
       def unroute(route)
-        @routes.delete(route.id) if @routes[route.id].equal?(route)
+        return unless @routes[route.id].equal?(route)
+
+        @routes.delete(route.id)
+        other = @dial_routes.each_value.find { |dialed| dialed.id == route.id && !dialed.equal?(route) }
+        @routes[route.id] = other if other
       end
 
 

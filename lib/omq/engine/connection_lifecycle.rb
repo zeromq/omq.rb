@@ -55,6 +55,10 @@ module OMQ
       attr_reader :state
 
 
+      # @return [Float] monotonic time the transport connected
+      attr_reader :started_at
+
+
       # @return [Async::Barrier] holds all per-connection pump tasks
       #   (send pump, recv pump, reaper, heartbeat). When the connection
       #   is torn down, {#tear_down!} calls `@barrier.stop` to take down
@@ -74,13 +78,14 @@ module OMQ
       # @param dialed [Boolean] true if this socket dialed +endpoint+
       #
       def initialize(engine, endpoint: nil, done: nil, transport: nil, dialed: false)
-        @engine    = engine
-        @endpoint  = endpoint
-        @done      = done
-        @transport = transport
-        @dialed    = dialed
-        @state     = :new
-        @conn      = nil
+        @engine     = engine
+        @endpoint   = endpoint
+        @done       = done
+        @transport  = transport
+        @dialed     = dialed
+        @state      = :new
+        @started_at = Async::Clock.now
+        @conn       = nil
 
         # Nest the per-connection barrier under the socket-level barrier
         # so every pump spawned via +@barrier.async+ is also tracked by

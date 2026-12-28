@@ -128,6 +128,11 @@ reconnects, like a libzmq pipe. Sends to a dialed peer that is down wait for
 the redial; `#disconnect` and `#close` drop them. Accepted peers lose their
 queue with the connection.
 
+When connects of ROUTERs lead to a peer that another connection already
+reaches, the newer connection takes the identity over. The replaced dial
+waits until that one ends, or two ROUTERs that connect to each other would
+replace each other's connection for ever (`Routing::ContestedDials`).
+
 A pump blocks for the first message, takes more without blocking up to a
 batch cap, writes them all, then flushes once. Fan-out encodes a message
 once and writes the same bytes to every unencrypted subscriber.

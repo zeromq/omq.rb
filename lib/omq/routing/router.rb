@@ -20,6 +20,7 @@ module OMQ
     class Router
       include ClosableQueues
       include IdentityRouting
+      include ContestedDials
 
       # @return [Async::LimitedQueue]
       #
@@ -33,6 +34,7 @@ module OMQ
         @recv_queue      = Routing.build_queue(engine.options.recv_hwm, :block)
         @next_routing_id = SecureRandom.random_number(1 << 32)
         init_identity_routing(engine)
+        init_contested_dials
       end
 
 
@@ -60,22 +62,31 @@ module OMQ
       #
       def connection_added(connection)
         peer_id = requested_identity(connection)
-        holder  = peer_id && route_to(peer_id)&.conn
+        older   = peer_id && route_to(peer_id)
+        holder  = older&.conn
 
         if holder && public_key(holder) != public_key(connection)
           raise PeerRefusedError, "ROUTER identity #{peer_id.inspect} is held by a peer with another key"
         end
 
-        identity = attach_route(connection, peer_id).id
+        note_start(connection)
+        route    = attach_route(connection, peer_id)
+        identity = route.id
         @engine.start_recv_pump(connection, @recv_queue) { |msg| [identity, *msg] }
 
-        hand_over(holder, identity) if holder
+        move_queued(older, route) if older && !older.equal?(route)
+
+        if holder
+          contested(route, older)
+          hand_over(holder, identity)
+        end
       end
 
 
       # @param connection [Protocol::ZMTP::Connection]
       #
       def connection_removed(connection)
+        note_loss(connection)
         detach_route(connection)
       end
 
@@ -115,6 +126,16 @@ module OMQ
       def requested_identity(connection)
         identity = connection.peer_identity
         identity if identity && !identity.empty? && !identity.getbyte(0).zero?
+      end
+
+
+      # Moves the messages that wait for a peer to its newer connection,
+      # as far as its queue has room.
+      #
+      def move_queued(older, newer)
+        while Routing.room?(newer.queue) && (parts = older.queue.dequeue(timeout: 0))
+          newer.queue.enqueue(parts)
+        end
       end
 
 

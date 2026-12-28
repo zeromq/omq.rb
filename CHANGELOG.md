@@ -39,6 +39,11 @@
   address, like `#bind`. It returned, and the socket died soon after.
 - `RADIO#publish` and `DISH#join` raise `ArgumentError` for a group name over
   255 bytes, libzmq's limit. Over UDP, a longer one garbled the datagram.
+- Two ROUTERs that connect to each other, or two connects of a ROUTER to the
+  same peer, settle on one connection. They replaced each other's connection
+  for ever. The connect that lost dials again once the other connection ends.
+- What waits for a ROUTER's peer goes to the connection that takes over its
+  identity. It stayed with the old one.
 
 ## [0.31.0] - 2026-12-06
 

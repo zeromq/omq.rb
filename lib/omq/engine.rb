@@ -380,6 +380,17 @@ module OMQ
     end
 
 
+    # Waits while the routing strategy doesn't want +endpoint+ redialed
+    # (ROUTER, when another connection to the same peer replaced it).
+    #
+    # @param endpoint [String]
+    # @return [void]
+    #
+    def await_dial_turn(endpoint)
+      @routing.await_dial_turn(endpoint) if @routing.respond_to?(:await_dial_turn)
+    end
+
+
     # @param conn [Protocol::ZMTP::Connection, Transport::Inproc::Pipe]
     # @return [String, nil] the endpoint this socket dialed to get +conn+,
     #   nil for an accepted connection
@@ -387,6 +398,14 @@ module OMQ
     def dialed_endpoint(conn)
       lifecycle = @connections[conn]
       lifecycle.endpoint if lifecycle&.dialed?
+    end
+
+
+    # @param conn [Protocol::ZMTP::Connection, Transport::Inproc::Pipe]
+    # @return [Float, nil] monotonic time the transport connected
+    #
+    def connection_started_at(conn)
+      @connections[conn]&.started_at
     end
 
 
