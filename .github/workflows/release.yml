@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ruby: ['3.3', '4.0']
+        ruby: ['3.3', '4.1']
     steps:
       - uses: actions/checkout@v4
 
@@ -60,55 +60,55 @@ jobs:
               package="omq"
               dir="."
               gemspec="omq.gemspec"
-              ruby="4.0"
+              ruby="4.1"
               ;;
             omq-backend-rust-v*)
               package="omq-backend-rust"
               dir="gems/omq-backend-rust"
               gemspec="$dir/omq-backend-rust.gemspec"
-              ruby="4.0"
+              ruby="4.1"
               ;;
             omq-backend-libzmq-v*)
               package="omq-backend-libzmq"
               dir="gems/omq-backend-libzmq"
               gemspec="$dir/omq-backend-libzmq.gemspec"
-              ruby="4.0"
+              ruby="4.1"
               ;;
             omq-cli-v*)
               package="omq-cli"
               dir="gems/omq-cli"
               gemspec="$dir/omq-cli.gemspec"
-              ruby="4.0"
+              ruby="4.1"
               ;;
             omq-lz4-v*)
               package="omq-lz4"
               dir="gems/omq-lz4"
               gemspec="$dir/omq-lz4.gemspec"
-              ruby="4.0"
+              ruby="4.1"
               ;;
             omq-ractor-v*)
               package="omq-ractor"
               dir="gems/omq-ractor"
               gemspec="$dir/omq-ractor.gemspec"
-              ruby="4.0"
+              ruby="4.1"
               ;;
             omq-websocket-v*)
               package="omq-websocket"
               dir="gems/omq-websocket"
               gemspec="$dir/omq-websocket.gemspec"
-              ruby="4.0"
+              ruby="4.1"
               ;;
             omq-zstd-v*)
               package="omq-zstd"
               dir="gems/omq-zstd"
               gemspec="$dir/omq-zstd.gemspec"
-              ruby="4.0"
+              ruby="4.1"
               ;;
             protocol-zmtp-v*)
               package="protocol-zmtp"
               dir="gems/protocol-zmtp"
               gemspec="$dir/protocol-zmtp.gemspec"
-              ruby="4.0"
+              ruby="4.1"
               ;;
             *)
               echo "Unsupported tag: $tag" >&2
