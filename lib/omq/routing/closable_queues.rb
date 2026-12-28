@@ -26,13 +26,14 @@ module OMQ
 
       # Wakes every receive blocked on the receive queue with +nil+,
       # leaving the queue open. A queue with a receive blocked on it is
-      # empty, so this doesn't block.
+      # empty. On a full one, the waiting count is that of the pumps
+      # blocked on putting messages in, and another nil would block too.
       #
       # @return [void]
       #
       def wake_receivers
         queue = @recv_queue
-        return unless queue.respond_to?(:waiting_count)
+        return unless queue.respond_to?(:waiting_count) && queue.empty?
 
         queue.waiting_count.times { queue.enqueue(nil) }
       end

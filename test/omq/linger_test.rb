@@ -431,6 +431,44 @@ class OMQLingerTest < Minitest::Spec
     end
 
 
+    # Two connected DEALERs that each sent more than the other's receive
+    # queue and the kernel buffers hold.
+    def full_dealers
+      a       = OMQ::DEALER.new(nil, linger: Float::INFINITY)
+      b       = OMQ::DEALER.new(nil, linger: Float::INFINITY)
+      sockets = [a, b]
+      sockets.each do |s|
+        s.recv_hwm, s.send_hwm = 2, 0
+        s.sndbuf = s.rcvbuf    = 65_536
+      end
+
+      port = a.bind("tcp://127.0.0.1:0").port
+      b.connect("tcp://127.0.0.1:#{port}")
+      wait_connected(a, b)
+
+      body = "x" * 65_536
+      100.times { sockets.each { |s| s << body } }
+      wait_until { sockets.all? { |s| s.engine.connections.each_key.all?(&:reading_paused?) } }
+
+      sockets
+    end
+
+
+    it "returns from #close at once with a full receive queue" do
+      Async do
+        a, b = full_dealers
+        t0   = Async::Clock.now
+        a.close
+
+        assert_operator Async::Clock.now - t0, :<, 0.1
+        assert_nil a.receive
+      ensure
+        a&.stop
+        b&.stop
+      end
+    end
+
+
     it "redials a peer lost while lingering" do
       Async do |task|
         server = TCPServer.new("127.0.0.1", 0)

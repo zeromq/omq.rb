@@ -8,6 +8,9 @@
   longer stall for good. A read waited for the connection's blocked write,
   so with both sides writing, neither read any more. DEALER, ROUTER, PAIR,
   CHANNEL, CLIENT, SERVER and PEER were affected over TCP and IPC.
+- `#close` returns at once when the receive queue is full. A socket with
+  messages left to send took the pump blocked on that queue for a waiting
+  `#receive`, and blocked too, until the peer was gone.
 
 ## [0.31.0] - 2026-12-06
 
