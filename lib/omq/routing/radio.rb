@@ -102,6 +102,15 @@ module OMQ
       private
 
 
+      # Keeps the latest message of each group. A udp:// peer gets every
+      # group, and the DISH may want only the one a newer message of
+      # another group would replace.
+      #
+      def build_conflate_queue
+        ConflateQueue.new(@engine.options.send_hwm.to_i, &:first)
+      end
+
+
       def send_staged
         while (parts = @staged.dequeue(timeout: 0))
           fan_out_enqueue(parts)

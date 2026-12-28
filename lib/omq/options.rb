@@ -67,7 +67,8 @@ module OMQ
     # @!attribute router_mandatory
     #   @return [Boolean] raise on unroutable messages (default false)
     # @!attribute conflate
-    #   @return [Boolean] keep only the latest message per topic (default false)
+    #   @return [Boolean] keep only the latest message for each
+    #     subscriber, per group on a RADIO (default false)
     # @!attribute xpub_verbose
     #   @return [Boolean] XPUB reports every subscribe, not only a topic's
     #     first (default false, libzmq's ZMQ_XPUB_VERBOSE)

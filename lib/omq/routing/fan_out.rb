@@ -51,7 +51,6 @@ module OMQ
         @fan_out_targets    = [].freeze # snapshot: [PrefixSet, queue] per connection
         @conflate           = engine.options.conflate
         @subscriber_joined  = Async::Promise.new
-        @latest             = {} if @conflate
       end
 
 
@@ -87,10 +86,21 @@ module OMQ
       # @param conn [Protocol::ZMTP::Connection]
       #
       def add_fan_out_send_connection(conn)
-        q = Routing.build_queue(@engine.options.send_hwm, @engine.options.on_mute)
+        q = @conflate ? build_conflate_queue : Routing.build_queue(@engine.options.send_hwm, @engine.options.on_mute)
         @conn_queues[conn] = q
         snapshot_fan_out_targets
         start_conn_send_pump(conn, q)
+      end
+
+
+      # With +conflate+, a subscriber's queue holds one message, the latest
+      # it subscribed to, whatever the topic, as in libzmq. The HWM and
+      # +on_mute+ have no effect then: no send waits or is dropped.
+      #
+      # @return [ConflateQueue]
+      #
+      def build_conflate_queue
+        ConflateQueue.new
       end
 
 
@@ -160,11 +170,9 @@ module OMQ
       # Starts a dedicated send pump for one subscriber connection.
       # Uses write_wire (pre-encoded bytes) for non-encrypted TCP connections
       # to avoid re-encoding the same message N times during fan-out.
-      # In conflate mode, drains the batch and keeps only the latest
-      # message per topic before writing.
       #
       # @param conn [Protocol::ZMTP::Connection]
-      # @param q [Async::LimitedQueue, DropQueue]
+      # @param q [Async::LimitedQueue, DropQueue, ConflateQueue]
       #
       def start_conn_send_pump(conn, q)
         use_wire = conn.respond_to?(:write_wire) && !conn.encrypted?
@@ -231,27 +239,20 @@ module OMQ
       end
 
 
-      # Send pump variant for conflate mode: keeps only the latest
-      # message per batch. Stale duplicates are dropped.
+      # Send pump variant for conflate mode: takes one message at a time,
+      # so that a newer one can replace what still waits while it writes.
       #
       # @param conn [Protocol::ZMTP::Connection]
-      # @param q [Async::LimitedQueue, DropQueue]
+      # @param q [ConflateQueue]
       # @return [Async::Task]
       #
       def start_conn_send_pump_conflate(conn, q)
         @engine.spawn_conn_send_pump_task(conn) do
-          batch = []
-
-          loop do
-            Routing.dequeue_batch(q, batch) or break
-
-            latest = batch.last
-            batch.clear
-
+          while (parts = q.dequeue)
             @engine.sending_batch do
-              conn.write_message(latest)
+              conn.write_message(parts)
               conn.flush
-              @engine.emit_verbose_msg_sent(conn, latest)
+              @engine.emit_verbose_msg_sent(conn, parts)
             end
           end
         end

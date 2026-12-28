@@ -25,6 +25,10 @@
   Each DISH now has a send queue of its own, and a full one drops, unless
   `on_mute` is `:block`. RADIO also blocked after `send_hwm` messages while
   no DISH was connected.
+- `conflate: true` on PUB, XPUB and RADIO keeps the latest message for a slow
+  subscriber, like libzmq. It queued up to `send_hwm` messages first and then
+  dropped the newest, so the subscriber ended on an old value. RADIO keeps the
+  latest message of each group.
 
 ## [0.31.0] - 2026-12-06
 
