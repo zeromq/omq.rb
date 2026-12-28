@@ -78,7 +78,9 @@ end
 def run_script(script, timeout: 5)
   lib            = File.expand_path("../lib", __dir__)
   reader, writer = IO.pipe
-  pid            = Process.spawn(RbConfig.ruby, "-W:no-experimental", "-I", lib, "-romq", "-e", script, out: writer, err: writer)
+  # Not -romq: since Ruby 4.1, Bundler is only set up after -r libraries.
+  pid            = Process.spawn(RbConfig.ruby, "-W:no-experimental", "-I", lib, "-e", 'require "omq"', "-e", script,
+                                 out: writer, err: writer)
   writer.close
   waiter = Process.detach(pid)
 
