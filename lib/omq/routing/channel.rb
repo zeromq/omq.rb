@@ -104,7 +104,7 @@ module OMQ
 
 
       def start_send_pump(conn)
-        @engine.spawn_conn_pump_task(conn, annotation: "send pump") do
+        @engine.spawn_conn_send_pump_task(conn) do
           batch = []
 
           loop do

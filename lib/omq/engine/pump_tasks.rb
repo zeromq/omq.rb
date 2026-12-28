@@ -40,6 +40,8 @@ module OMQ
       # pumps blocked on `dequeue` waiting for messages that will never
       # be written.
       #
+      # A send pump goes through {#spawn_conn_send_pump_task} instead.
+      #
       # @param conn [Protocol::ZMTP::Connection, Transport::Inproc::Pipe]
       # @param annotation [String]
       #
@@ -60,6 +62,26 @@ module OMQ
           lifecycle.record_disconnect_reason(error)
         rescue => error
           signal_fatal_error(error)
+        end
+      end
+
+
+      # Like {#spawn_conn_pump_task}, for a pump that only writes. A
+      # failed write doesn't end the connection: messages the peer sent
+      # before it closed may still wait to be read. The pump stops, and
+      # the connection ends once its reader gets to the end of the input,
+      # as in libzmq.
+      #
+      # @param conn [Protocol::ZMTP::Connection, Transport::Inproc::Pipe]
+      #
+      def spawn_conn_send_pump_task(conn)
+        spawn_conn_pump_task(conn, annotation: "send pump") do
+          yield
+        rescue *CONNECTION_LOST => error
+          raise unless conn.respond_to?(:read_frame) && @connections.key?(conn)
+
+          record_disconnect_reason(conn, error)
+          sleep # until the reader ends the connection
         end
       end
 

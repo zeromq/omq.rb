@@ -68,6 +68,39 @@ class OMQConnectionErrorTest < Minitest::Spec
     end
 
 
+    it "delivers what a peer sent before it closed after a send to it failed" do
+      Async do
+        dealer          = OMQ::DEALER.new(nil, linger: 0)
+        dealer.recv_hwm = 2
+        port            = dealer.bind("tcp://127.0.0.1:0").port
+
+        raw = raw_zmtp_peer(port, "DEALER")
+        100.times { |i| raw.write_message([i.to_s]) }
+        raw.flush
+        raw.close
+
+        conn = dealer.engine.connections.each_key.first
+        wait_until { conn.reading_paused? }
+
+        # The first send gets a reset back, a later one fails.
+        stream = conn.instance_variable_get(:@io)
+        failed = false
+        stream.define_singleton_method(:syswrite) do |buffer|
+          super(buffer)
+        rescue SystemCallError
+          failed = true
+          raise
+        end
+        wait_until { dealer << "too late"; failed }
+
+        assert_equal 100.times.map(&:to_s), 100.times.map { dealer.receive.first }
+        wait_until { dealer.connection_count.zero? }
+      ensure
+        dealer&.close
+      end
+    end
+
+
     it "server survives client disconnect during IPC handshake" do
       path = "/tmp/omq_test_epipe_#{$$}.sock"
 

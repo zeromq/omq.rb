@@ -128,7 +128,7 @@ module OMQ
       # @param replay [Array<String>] prefixes to subscribe first
       #
       def start_conn_send_pump(conn, q, replay)
-        @engine.spawn_conn_pump_task(conn, annotation: "send pump") do
+        @engine.spawn_conn_send_pump_task(conn) do
           replay.each do |prefix|
             write_subscription(conn, 0x01, prefix)
           end

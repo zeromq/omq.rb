@@ -18,6 +18,9 @@
   gets. With a full receive queue it stopped, so two sockets that closed
   that way waited for each other forever with an unlimited `linger`, and
   heartbeats didn't notice a dead peer.
+- A failed send no longer loses messages the peer sent before it closed and
+  that weren't read yet, e.g. behind a full receive queue. The connection now
+  ends once its input is read, like in libzmq.
 
 ## [0.31.0] - 2026-12-06
 
