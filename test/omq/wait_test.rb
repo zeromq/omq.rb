@@ -170,6 +170,79 @@ class OMQWaitTest < Minitest::Spec
   end
 
 
+  describe "waiting for input on REQ and REP" do
+    it "finds none on a REP that owes a reply, until it sent that" do
+      Async do |task|
+        rep  = OMQ::REP.bind("inproc://wait-rep")
+        reqs = 2.times.map { OMQ::REQ.connect("inproc://wait-rep") }
+        reqs.each_with_index { |req, i| req << i.to_s }
+
+        first = rep.receive
+        assert_equal [], OMQ.poll(rep, timeout: 0.02)
+
+        waiter = task.async { rep.wait_readable(1) }
+        rep << first
+        assert_equal true, waiter.wait
+        assert_equal ["1"], rep.receive
+      ensure
+        reqs&.each(&:close)
+        rep&.close
+      end
+    end
+
+
+    it "finds none on a REQ before it sent a request" do
+      Async do |task|
+        rep = OMQ::REP.bind("inproc://wait-req")
+        req = OMQ::REQ.connect("inproc://wait-req")
+        assert_equal [], OMQ.poll(req, timeout: 0.02)
+
+        waiter = task.async { req.wait_readable(1) }
+        req << "question"
+        rep << rep.receive
+        assert_equal true, waiter.wait
+        assert_equal ["question"], req.receive
+      ensure
+        req&.close
+        rep&.close
+      end
+    end
+
+
+    it "doesn't let a socket send before it received the message" do
+      Async do
+        rep = OMQ::REP.bind("inproc://wait-order")
+        req = OMQ::REQ.connect("inproc://wait-order")
+
+        req << "question"
+        assert_equal [rep], OMQ.poll(rep, timeout: 1)
+        assert_raises(OMQ::StateError) { rep << "too early" }
+
+        rep << rep.receive
+        assert_equal [req], OMQ.poll(req, timeout: 1)
+        assert_raises(OMQ::StateError) { req << "too early" }
+        assert_equal ["question"], req.receive
+      ensure
+        req&.close
+        rep&.close
+      end
+    end
+
+
+    it "ends once the socket closes" do
+      Async do |task|
+        req    = OMQ::REQ.connect("tcp://127.0.0.1:#{free_port}")
+        waiter = task.async { req.wait_readable }
+        task.yield
+        req.close
+        assert_equal true, waiter.wait
+      ensure
+        req&.close
+      end
+    end
+  end
+
+
   describe "OMQ.proxy" do
     it "forwards both ways until a socket closes" do
       Async do |task|

@@ -480,12 +480,20 @@ module OMQ
 
 
     # Waits until a message can be received, and keeps it for the next
-    # {#dequeue_recv}. Also returns once the socket is closed.
+    # {#dequeue_recv}. Also returns once the socket is closed. A REP that
+    # owes a reply has no message until it sent that, and a REQ none until
+    # it sent a request.
     #
     # @return [true]
     #
     def wait_readable
       return true if @requeued && !@requeued.empty?
+
+      if routing.respond_to?(:wait_recv)
+        routing.wait_recv
+        raise @fatal_error if @fatal_error
+        return true
+      end
 
       msg = dequeue_recv
       requeue_recv(msg) if msg

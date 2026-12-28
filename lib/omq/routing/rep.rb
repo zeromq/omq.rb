@@ -10,6 +10,7 @@ module OMQ
     #
     class Rep
       include ClosableQueues
+      include Lockstep
 
       EMPTY_FRAME = "".b.freeze
 
@@ -35,28 +36,14 @@ module OMQ
       # @return [Array<String>, nil]
       #
       def dequeue_recv
-        raise StateError, "REP socket expects recv/send/recv/send order" if @current_reply || @receiving
+        raise StateError, "REP socket expects recv/send/recv/send order" if @current_reply
 
-        @receiving = true
-        begin
-          request = @recv_queue.dequeue
-          return unless request
+        request = dequeue_message
+        return unless request
 
-          connection, envelope, body = request
-          @current_reply = [connection, envelope]
-          body
-        ensure
-          @receiving = false
-        end
-      end
-
-
-      # Wakes a blocked {#dequeue_recv} with a nil sentinel.
-      #
-      # @return [void]
-      #
-      def unblock_recv
-        @recv_queue.enqueue(nil)
+        connection, envelope, body = request
+        @current_reply = [connection, envelope]
+        body
       end
 
 
@@ -103,6 +90,7 @@ module OMQ
         conn, envelope = @current_reply
         Routing.enqueue_to_peer(@conn_queues[conn], [*envelope, EMPTY_FRAME, *parts].freeze)
         @current_reply = nil
+        input_expected
       end
 
 
@@ -110,6 +98,14 @@ module OMQ
       #
       def send_queues_drained?
         @conn_queues.values.all?(&:empty?)
+      end
+
+
+      private
+
+
+      def expects_input?
+        @current_reply.nil?
       end
 
     end

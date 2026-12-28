@@ -29,6 +29,9 @@
   subscriber, like libzmq. It queued up to `send_hwm` messages first and then
   dropped the newest, so the subscriber ended on an old value. RADIO keeps the
   latest message of each group.
+- `OMQ.poll` and `#wait_readable` report no input on a REP that owes a reply,
+  or on a REQ before its request, like libzmq. They raised `StateError`. And
+  finding a message no longer lets the socket send before it received that.
 
 ## [0.31.0] - 2026-12-06
 
