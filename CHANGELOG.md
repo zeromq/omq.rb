@@ -11,6 +11,10 @@
 - `#close` returns at once when the receive queue is full. A socket with
   messages left to send took the pump blocked on that queue for a waiting
   `#receive`, and blocked too, until the peer was gone.
+- A closed socket that still sends keeps reading, and discards what it
+  gets. With a full receive queue it stopped, so two sockets that closed
+  that way waited for each other forever with an unlimited `linger`, and
+  heartbeats didn't notice a dead peer.
 
 ## [0.31.0] - 2026-12-06
 

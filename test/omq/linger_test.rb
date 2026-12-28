@@ -469,6 +469,35 @@ class OMQLingerTest < Minitest::Spec
     end
 
 
+    it "delivers everything to a peer when closed with a full receive queue" do
+      Async do
+        a, b = full_dealers
+        a.close
+
+        assert_equal 100, 100.times.count { b.receive }
+        wait_until { a.engine.torn_down? }
+      ensure
+        a&.stop
+        b&.stop
+      end
+    end
+
+
+    it "sends on between two sockets that close with full receive queues" do
+      Async do
+        a, b = full_dealers
+        a.close
+        b.close
+
+        # The first one to finish leaves; the other may still have messages.
+        wait_until { a.engine.torn_down? || b.engine.torn_down? }
+      ensure
+        a&.stop
+        b&.stop
+      end
+    end
+
+
     it "redials a peer lost while lingering" do
       Async do |task|
         server = TCPServer.new("127.0.0.1", 0)

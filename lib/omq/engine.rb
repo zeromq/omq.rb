@@ -811,10 +811,17 @@ module OMQ
 
     # Wakes receives blocked when the socket starts lingering: they
     # return nil, like later ones. The receive queue stays open for the
-    # pumps until teardown.
+    # pumps until teardown, and what they put in is discarded.
     #
     def wake_receivers
-      @routing.wake_receivers if @routing.respond_to?(:wake_receivers)
+      if @routing.respond_to?(:discard_received)
+        @routing.wake_receivers do
+          @lifecycle.barrier.async(transient: true, annotation: "discard received") do
+            @routing.discard_received
+          end
+        end
+      end
+
       wake_writers
     end
 

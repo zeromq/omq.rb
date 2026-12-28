@@ -27,15 +27,31 @@ module OMQ
       # Wakes every receive blocked on the receive queue with +nil+,
       # leaving the queue open. A queue with a receive blocked on it is
       # empty. On a full one, the waiting count is that of the pumps
-      # blocked on putting messages in, and another nil would block too.
+      # blocked on putting messages in.
       #
+      # @yield before the first +nil+, to start what empties the queue
+      #   from then on. It must wait behind the receives.
       # @return [void]
       #
       def wake_receivers
-        queue = @recv_queue
-        return unless queue.respond_to?(:waiting_count) && queue.empty?
+        queue   = @recv_queue or return
+        waiting = queue.empty? ? queue.waiting_count : 0
+        yield
 
-        queue.waiting_count.times { queue.enqueue(nil) }
+        waiting.times { queue.enqueue(nil) }
+      end
+
+
+      # Empties the receive queue, for a closed socket that still sends
+      # what it has queued. Nobody receives any more, and a pump blocked
+      # on a full queue stops reading: two sockets closing that way would
+      # each wait for the other to take its messages, and the heartbeat
+      # ignores a peer whose input waits here.
+      #
+      # @return [void] once the queue is closed
+      #
+      def discard_received
+        @recv_queue.dequeue until @recv_queue.closed?
       end
 
     end

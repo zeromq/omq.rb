@@ -159,11 +159,12 @@ Received parts are frozen binary strings.
    `#receive` returns nil, blocked ones too. Stops listeners if any peer is
    connected.
 2. With messages queued and a `linger` above 0, a linger task drains the send
-   queues for up to `linger` (default forever, like libzmq). Dialers keep
-   redialing, and with no peer yet, listeners stay open, so a late peer still
-   gets the queue. The linger task isn't transient, so the reactor waits for
-   it. Once the reactor exits (the IO thread at process exit, or the Async
-   block that closed the socket returned), an infinite linger lasts
+   queues for up to `linger` (default forever, like libzmq). What arrives
+   meanwhile is discarded, so pumps keep reading. Dialers keep redialing, and
+   with no peer yet, listeners stay open, so a late peer still gets the
+   queue. The linger task isn't transient, so the reactor waits for it. Once
+   the reactor exits (the IO thread at process exit, or the Async block that
+   closed the socket returned), an infinite linger lasts
    `OMQ::Engine.exit_linger` (5 s) more.
 3. Stops listeners and the socket barrier. A TCP or IPC connection then
    shuts down its write side and reads until the peer closes too, for the
