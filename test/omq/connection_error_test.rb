@@ -31,6 +31,43 @@ class OMQConnectionErrorTest < Minitest::Spec
       end
     end
 
+    # Fails the first read like a link that went down.
+    class DeadLink < SimpleDelegator
+      def initialize(conn, error)
+        super(conn)
+        @error = error
+      end
+
+
+      def receive_message
+        raise @error
+      end
+    end
+
+
+    [Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::ENETDOWN].each do |error|
+      it "reconnects after #{error} on a connection" do
+        Async do
+          push  = OMQ::PUSH.new(nil, linger: 0)
+          port  = push.bind("tcp://127.0.0.1:0").port
+          pull  = OMQ::PULL.new
+          links = 0
+
+          pull.reconnect_interval        = RECONNECT_INTERVAL
+          pull.engine.connection_wrapper = ->(conn) { (links += 1) == 1 ? DeadLink.new(conn, error) : conn }
+          pull.connect("tcp://127.0.0.1:#{port}")
+          wait_until { links == 2 }
+
+          push << "after the reconnect"
+          assert_equal ["after the reconnect"], pull.receive
+        ensure
+          push&.close
+          pull&.close
+        end
+      end
+    end
+
+
     it "server survives client disconnect during IPC handshake" do
       path = "/tmp/omq_test_epipe_#{$$}.sock"
 

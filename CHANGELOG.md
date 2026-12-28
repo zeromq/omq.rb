@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- A network failure on an open connection, such as `ETIMEDOUT` from
+  `tcp_keepalive` or `EHOSTUNREACH`, no longer kills the socket. It drops
+  the connection and reconnects, like any other loss.
 - Two peers that send each other more than the socket buffers hold no
   longer stall for good. A read waited for the connection's blocked write,
   so with both sides writing, neither read any more. DEALER, ROUTER, PAIR,
