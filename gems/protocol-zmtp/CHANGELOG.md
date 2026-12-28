@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- `Connection#read_frame` reads on after a PING it can't answer yet. It
+  waited until the PONG was written, so two peers with full socket buffers
+  and heartbeats could both stop reading for good. The PONG now goes out
+  after the write in progress.
+- A PING from a peer that closed since no longer loses the messages that
+  peer sent after it. The PONG's write error ended reading.
+
 ## [0.11.2] - 2026-12-06
 
 ### Fixed

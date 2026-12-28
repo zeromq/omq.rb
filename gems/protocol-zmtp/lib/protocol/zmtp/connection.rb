@@ -113,6 +113,7 @@ module Protocol
         @peer_ttl         = nil
         @max_message_parts = nil
         @on_peer_ttl      = nil
+        @pending_pong     = nil # context of a PING to answer
 
         self.max_message_size = max_message_size
 
@@ -319,12 +320,7 @@ module Protocol
       def send_command(command)
         with_deferred_cancel do
           with_write_lock do
-            if @mechanism.encrypted?
-              @io.write(@mechanism.encrypt(command.to_body, command: true))
-            else
-              @io.write(command.to_frame.to_wire)
-            end
-            @io.flush
+            write_command(command)
           end
         end
       end
@@ -354,7 +350,7 @@ module Protocol
             when "PING"
               ttl, context = cmd.ping_ttl_and_context
               note_peer_ttl(ttl)
-              send_command(Codec::Command.pong(context: context))
+              send_pong(context)
               next
             when "PONG"
               raise Error, "PONG context exceeds 16 bytes" if cmd.data.bytesize > 16
@@ -467,10 +463,58 @@ module Protocol
       private
 
 
+      # Answers a PING without holding up the reader, whose peer may wait
+      # for it to read on: a write in progress sends the PONG when it is
+      # done, else a fiber of its own does. Only the latest PING is
+      # answered, as in libzmq. A failed write doesn't end reading, since
+      # what the peer sent before it closed is still to be read.
+      def send_pong(context)
+        @pending_pong = context
+        return if writing?
+
+        if Fiber.current_scheduler
+          Fiber.schedule { flush_pong }
+        else
+          flush_pong
+        end
+      end
+
+
+      def flush_pong
+        with_deferred_cancel { with_write_lock {} }
+      rescue IOError, SystemCallError
+        # The reader will find out too.
+      end
+
+
+      # Writes the PONG that waits, and one that a PING asks for meanwhile.
+      # Call with the write lock held.
+      def write_pending_pong
+        while (context = @pending_pong)
+          @pending_pong = nil
+          write_command(Codec::Command.pong(context: context))
+        end
+      end
+
+
+      def write_command(command)
+        if @mechanism.encrypted?
+          @io.write(@mechanism.encrypt(command.to_body, command: true))
+        else
+          @io.write(command.to_frame.to_wire)
+        end
+
+        @io.flush
+      end
+
+
       if CLOSE_INTERRUPTS_FIBERS
         # Holds the write lock for the block.
-        def with_write_lock(&block)
-          @mutex.synchronize(&block)
+        def with_write_lock
+          @mutex.synchronize do
+            yield
+            write_pending_pong if @pending_pong
+          end
         end
       else
         # Holds the write lock for the block and records the fiber that
@@ -483,6 +527,7 @@ module Protocol
 
             begin
               yield
+              write_pending_pong if @pending_pong
             ensure
               @writer           = nil
               @writer_scheduler = nil
@@ -540,7 +585,10 @@ module Protocol
         return false unless remaining.positive?
 
         with_timeout(remaining) do
-          with_write_lock { @io.close_write }
+          with_write_lock do
+            @pending_pong = nil # nothing can be written any more
+            @io.close_write
+          end
         end
 
         true

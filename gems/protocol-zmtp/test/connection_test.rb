@@ -8,11 +8,30 @@ class ProtocolZMTPConnectionTest < Minitest::Spec
   describe Protocol::ZMTP::Connection do
     Connection = Protocol::ZMTP::Connection
 
+    # A stream whose reads don't flush, like OMQ's.
+    class DuplexStream < IO::Stream::Buffered
+      def flush
+        super unless @reader && @reader.equal?(Fiber.current)
+      end
+
+
+      private
+
+
+      def fill_read_buffer(...)
+        @reader = Fiber.current
+        super
+      ensure
+        @reader = nil
+      end
+    end
+
+
     def make_pair(server_mech: nil, client_mech: nil,
-                  server_type: "REP", client_type: "REQ")
+                  server_type: "REP", client_type: "REQ", stream: IO::Stream::Buffered)
       s1, s2 = UNIXSocket.pair
-      server_io = IO::Stream::Buffered.wrap(s1)
-      client_io = IO::Stream::Buffered.wrap(s2)
+      server_io = stream.wrap(s1)
+      client_io = stream.wrap(s2)
 
       server = Connection.new(
         server_io, socket_type: server_type, as_server: true,
@@ -383,6 +402,58 @@ class ProtocolZMTPConnectionTest < Minitest::Spec
 
           assert_kind_of IOError, writer.wait
           refute client.writing?
+        ensure
+          sio&.close
+          cio&.close
+        end
+      end
+    end
+
+
+    describe "answering a PING" do
+      def handshaken_pair
+        make_pair(server_type: "PAIR", client_type: "PAIR", stream: DuplexStream).tap do |server, client, *|
+          Barrier do |barrier|
+            barrier.async { server.handshake! }
+            barrier.async { client.handshake! }
+          end
+        end
+      end
+
+
+      it "reads on while a write is blocked, and sends the PONG after it" do
+        Async do |task|
+          server, client, sio, cio = handshaken_pair
+
+          # More than the socket buffers hold.
+          writer = task.async { client.send_message(["x" * 4_000_000]) }
+          assert client.writing?
+
+          server.send_command(Protocol::ZMTP::Codec::Command.ping(ttl: 0, context: "ctx"))
+          server.send_message(["after the PING"])
+          assert_equal ["after the PING"], task.with_timeout(1) { client.receive_message }
+
+          assert_equal 4_000_000, server.receive_message.first.bytesize
+          pong = Protocol::ZMTP::Codec::Command.from_body(Protocol::ZMTP::Codec::Frame.read_from(sio).body)
+          assert_equal ["PONG", "ctx"], [pong.name, pong.data]
+          writer.wait
+        ensure
+          sio&.close
+          cio&.close
+        end
+      end
+
+
+      it "reads what a peer sent before it closed" do
+        Async do
+          server, client, sio, cio = handshaken_pair
+
+          server.send_command(Protocol::ZMTP::Codec::Command.ping(ttl: 0))
+          server.send_message(["last"])
+          sio.close
+
+          assert_equal ["last"], client.receive_message
+          assert_raises(EOFError) { client.receive_message }
         ensure
           sio&.close
           cio&.close
