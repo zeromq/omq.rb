@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-29
+
 ### Fixed
 
 - A network failure on an open connection, such as `ETIMEDOUT` from

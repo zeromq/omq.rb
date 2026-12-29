@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.11.3] - 2026-12-29
+
 ### Fixed
 
 - `Connection#read_frame` reads on after a PING it can't answer yet. It
