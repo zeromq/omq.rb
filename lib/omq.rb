@@ -15,6 +15,7 @@ require_relative "omq/routing"
 require_relative "omq/routing/round_robin"
 require_relative "omq/routing/fan_out"
 require_relative "omq/routing/pair"
+require_relative "omq/routing/lockstep"
 require_relative "omq/routing/req"
 require_relative "omq/routing/rep"
 require_relative "omq/routing/dealer"
@@ -30,6 +31,7 @@ OMQ::Backend.register(:ruby, OMQ::Engine)
 
 # Transport
 require_relative "omq/transport/accept_loop"
+require_relative "omq/transport/stream"
 require_relative "omq/transport/inproc"
 require_relative "omq/transport/tcp"
 require_relative "omq/transport/ipc"

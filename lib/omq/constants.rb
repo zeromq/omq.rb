@@ -53,7 +53,8 @@ module OMQ
   end
 
 
-  # Errors raised when a peer disconnects or resets the connection.
+  # Errors raised when a peer disconnects or resets the connection, or
+  # when the network to it fails, e.g. ETIMEDOUT from TCP keepalive.
   # Not frozen at load time — transport plugins append to this before
   # the first bind/connect, which freezes both arrays.
   CONNECTION_LOST = [
@@ -63,6 +64,12 @@ module OMQ
     Errno::ECONNRESET,
     Errno::ECONNABORTED,
     Errno::ENOTCONN,
+    Errno::ETIMEDOUT,
+    Errno::EHOSTDOWN,
+    Errno::EHOSTUNREACH,
+    Errno::ENETDOWN,
+    Errno::ENETRESET,
+    Errno::ENETUNREACH,
     IO::Stream::ConnectionResetError,
   ]
 

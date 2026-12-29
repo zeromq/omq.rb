@@ -20,6 +20,21 @@ class OMQTransportUDPTest < Minitest::Spec
       end
     end
 
+    it "keeps messages while it looks up the host name" do
+      Async do
+        dish  = OMQ::DISH.new(nil, group: "weather")
+        dish.bind("udp://localhost:15562")
+        radio = OMQ::RADIO.connect("udp://localhost:15562")
+        radio.publish("weather", "sunny")
+
+        assert_equal ["weather", "sunny"], dish.receive
+      ensure
+        radio&.close
+        dish&.close
+      end
+    end
+
+
     it "drops a message too large for one datagram and keeps sending" do
       Async do
         dish  = OMQ::DISH.bind("udp://127.0.0.1:15559")

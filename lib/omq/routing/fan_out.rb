@@ -51,7 +51,6 @@ module OMQ
         @fan_out_targets    = [].freeze # snapshot: [PrefixSet, queue] per connection
         @conflate           = engine.options.conflate
         @subscriber_joined  = Async::Promise.new
-        @latest             = {} if @conflate
       end
 
 
@@ -87,10 +86,21 @@ module OMQ
       # @param conn [Protocol::ZMTP::Connection]
       #
       def add_fan_out_send_connection(conn)
-        q = Routing.build_queue(@engine.options.send_hwm, @engine.options.on_mute)
+        q = @conflate ? build_conflate_queue : Routing.build_queue(@engine.options.send_hwm, @engine.options.on_mute)
         @conn_queues[conn] = q
         snapshot_fan_out_targets
         start_conn_send_pump(conn, q)
+      end
+
+
+      # With +conflate+, a subscriber's queue holds one message, the latest
+      # it subscribed to, whatever the topic, as in libzmq. The HWM and
+      # +on_mute+ have no effect then: no send waits or is dropped.
+      #
+      # @return [ConflateQueue]
+      #
+      def build_conflate_queue
+        ConflateQueue.new
       end
 
 
@@ -139,32 +149,55 @@ module OMQ
       end
 
 
+      # Called for a message from a peer that is no subscription: what an
+      # XSUB sends upstream. XPUB overrides it to receive them.
+      #
+      # @param parts [Array<String>]
+      #
+      def on_message(parts)
+      end
+
+
+      # Reads subscriptions, as ZMTP 3.1 commands or as messages of one
+      # frame, and hands every other message to {#on_message}.
+      #
       def start_subscription_listener(conn)
         @engine.spawn_conn_pump_task(conn, annotation: "subscription listener") do
           loop do
-            frame = conn.read_frame
+            parts = conn.receive_message { |frame| apply_subscription(conn, frame) }
+            next if parts.size == 1 && apply_subscription(conn, Protocol::ZMTP::Codec::Frame.new(parts.first))
 
-            case Protocol::ZMTP::Codec::Subscription.parse(frame)
-            in [:subscribe, prefix]
-              on_subscribe(conn, prefix)
-            in [:cancel, prefix]
-              on_cancel(conn, prefix)
-            else
-              next
-            end
+            on_message(parts)
           end
         end
+      end
+
+
+      # @param frame [Protocol::ZMTP::Codec::Frame]
+      # @return [Boolean] false if +frame+ is no subscription
+      #
+      def apply_subscription(conn, frame)
+        action, prefix = Protocol::ZMTP::Codec::Subscription.parse(frame)
+
+        case action
+        when :subscribe
+          on_subscribe(conn, prefix)
+        when :cancel
+          on_cancel(conn, prefix)
+        else
+          return false
+        end
+
+        true
       end
 
 
       # Starts a dedicated send pump for one subscriber connection.
       # Uses write_wire (pre-encoded bytes) for non-encrypted TCP connections
       # to avoid re-encoding the same message N times during fan-out.
-      # In conflate mode, drains the batch and keeps only the latest
-      # message per topic before writing.
       #
       # @param conn [Protocol::ZMTP::Connection]
-      # @param q [Async::LimitedQueue, DropQueue]
+      # @param q [Async::LimitedQueue, DropQueue, ConflateQueue]
       #
       def start_conn_send_pump(conn, q)
         use_wire = conn.respond_to?(:write_wire) && !conn.encrypted?
@@ -187,7 +220,7 @@ module OMQ
       # @return [Async::Task]
       #
       def start_conn_send_pump_normal(conn, q, use_wire)
-        @engine.spawn_conn_pump_task(conn, annotation: "send pump") do
+        @engine.spawn_conn_send_pump_task(conn) do
           batch     = []
           aux_batch = []
 
@@ -231,27 +264,20 @@ module OMQ
       end
 
 
-      # Send pump variant for conflate mode: keeps only the latest
-      # message per batch. Stale duplicates are dropped.
+      # Send pump variant for conflate mode: takes one message at a time,
+      # so that a newer one can replace what still waits while it writes.
       #
       # @param conn [Protocol::ZMTP::Connection]
-      # @param q [Async::LimitedQueue, DropQueue]
+      # @param q [ConflateQueue]
       # @return [Async::Task]
       #
       def start_conn_send_pump_conflate(conn, q)
-        @engine.spawn_conn_pump_task(conn, annotation: "send pump") do
-          batch = []
-
-          loop do
-            Routing.dequeue_batch(q, batch) or break
-
-            latest = batch.last
-            batch.clear
-
+        @engine.spawn_conn_send_pump_task(conn) do
+          while (parts = q.dequeue)
             @engine.sending_batch do
-              conn.write_message(latest)
+              conn.write_message(parts)
               conn.flush
-              @engine.emit_verbose_msg_sent(conn, latest)
+              @engine.emit_verbose_msg_sent(conn, parts)
             end
           end
         end

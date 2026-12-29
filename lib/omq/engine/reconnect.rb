@@ -57,6 +57,7 @@ module OMQ
         loop do
           break if @engine.torn_down?
           sleep quantized_wait(delay) if delay > 0
+          @engine.await_dial_turn(@dialer.endpoint)
           break if @engine.torn_down?
           begin
             @dialer.connect

@@ -9,6 +9,7 @@ module OMQ
     class Req
       include RoundRobin
       include ClosableQueues
+      include Lockstep
 
       # Shared frozen empty binary string to avoid repeated allocations.
       EMPTY_BINARY = ::Protocol::ZMTP::Codec::EMPTY_BINARY
@@ -36,28 +37,16 @@ module OMQ
       # @return [Array<String>, nil]
       #
       def dequeue_recv
-        raise StateError, "REQ socket expects send/recv/send/recv order" if @state == :ready || @receiving
+        raise StateError, "REQ socket expects send/recv/send/recv order" if @state == :ready
 
-        @receiving = true
-        begin
-          msg = @recv_queue.dequeue
-          if msg
-            @state            = :ready
-            @reply_connection = nil
-          end
-          msg
-        ensure
-          @receiving = false
+        msg = dequeue_message
+
+        if msg
+          @state            = :ready
+          @reply_connection = nil
         end
-      end
 
-
-      # Wakes a blocked {#dequeue_recv} with a nil sentinel.
-      #
-      # @return [void]
-      #
-      def unblock_recv
-        @recv_queue.enqueue(nil)
+        msg
       end
 
 
@@ -101,6 +90,7 @@ module OMQ
           @reply_connection = @direct_pipe if @direct_pipe&.direct_recv_queue
           enqueue_round_robin(parts)
           accepted = true
+          input_expected
         ensure
           unless accepted
             @state            = :ready
@@ -111,6 +101,11 @@ module OMQ
 
 
       private
+
+
+      def expects_input?
+        @state != :ready
+      end
 
 
       # The send pump selects the peer when it takes the request off the queue.

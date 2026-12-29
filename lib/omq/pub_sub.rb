@@ -11,7 +11,7 @@ module OMQ
     # @param send_hwm [Integer, nil] send high water mark
     # @param send_timeout [Numeric, nil] send timeout in seconds
     # @param on_mute [Symbol] mute strategy for slow subscribers
-    # @param conflate [Boolean] keep only latest message per topic
+    # @param conflate [Boolean] keep only the latest message for each subscriber
     # @param backend [Symbol, nil] registered backend name (:ruby by default)
     #
     def initialize(endpoints = nil, linger: Float::INFINITY,

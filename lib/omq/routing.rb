@@ -4,10 +4,13 @@ require "async"
 require "async/queue"
 require "async/limited_queue"
 require_relative "drop_queue"
+require_relative "conflate_queue"
 require_relative "routing/conn_send_pump"
 require_relative "routing/closable_queues"
 require_relative "routing/prefix_set"
 require_relative "routing/identity_routing"
+require_relative "routing/contested_dials"
+require_relative "routing/handover"
 
 module OMQ
   # Routing strategies for each ZMQ socket type.
@@ -65,6 +68,21 @@ module OMQ
       return if held.size < limit || held.include?(item)
 
       raise Protocol::ZMTP::Error, "peer exceeds max_peer_subscriptions #{limit}"
+    end
+
+
+    # Longest RADIO/DISH group name in bytes, as in libzmq. A UDP
+    # datagram has one byte for its length.
+    MAX_GROUP_SIZE = 255
+
+
+    # @param group [String]
+    # @raise [ArgumentError] if no message can carry +group+
+    #
+    def self.check_group!(group)
+      return if group.bytesize <= MAX_GROUP_SIZE
+
+      raise ArgumentError, "group name of #{group.bytesize} bytes, more than #{MAX_GROUP_SIZE}"
     end
 
 

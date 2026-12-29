@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ruby: ['3.3', '4.0']
+        ruby: ['3.3', '4.1']
     steps:
     - uses: actions/checkout@v4
     - uses: dtolnay/rust-toolchain@stable

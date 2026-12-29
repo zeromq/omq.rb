@@ -114,19 +114,31 @@ whichever pump the selector runs first. A slow peer's pump blocks on its
 own flush while the others keep draining. Messages queued before any peer
 connects wait in the same queue.
 
-PUB, XPUB and identity routing (ROUTER, SERVER, PEER) have one bounded queue
-per connection. PUB and XPUB queue a message only for peers subscribed to its
-topic, so `send_hwm` counts only what a subscriber asked for, and drop for a
-mute subscriber by default (`on_mute`). Before dropping, a full queue yields
-for up to two reactor turns so its send pump can drain, as libzmq's IO thread
-does in parallel; once that frees nothing, it drops without yielding until the
-pump dequeues again. RADIO has one send queue and filters by group in its
-pump. ROUTER drops for a full peer unless `router_mandatory`.
+PUB, XPUB, RADIO and identity routing (ROUTER, SERVER, PEER) have one bounded
+queue per connection. PUB, XPUB and RADIO queue a message only for peers
+subscribed to its topic or in its group, so `send_hwm` counts only what a
+subscriber asked for, and drop for a mute subscriber by default (`on_mute`).
+Before dropping, a full queue yields for up to two reactor turns so its send
+pump can drain, as libzmq's IO thread does in parallel; once that frees
+nothing, it drops without yielding until the pump dequeues again. ROUTER drops
+for a full peer unless `router_mandatory`.
 
 For identity routing, a dialed endpoint keeps its queue and routing id across
 reconnects, like a libzmq pipe. Sends to a dialed peer that is down wait for
 the redial; `#disconnect` and `#close` drop them. Accepted peers lose their
 queue with the connection.
+
+When a ROUTER identity goes over to a newer connection, the newer one sends
+right away, but delivers only once the replaced one was read to its end: its
+client may have closed and connected again. libzmq drops what it hasn't read
+yet. The replaced connection ends when its client closes, after half a second
+of silence, after 30 seconds of waiting for input, or after 64 MiB. Waiting
+for the application doesn't count (`Routing::Handover`).
+
+When connects of ROUTERs lead to a peer that another connection already
+reaches, the newer connection takes the identity over. The replaced dial
+waits until that one ends, or two ROUTERs that connect to each other would
+replace each other's connection for ever (`Routing::ContestedDials`).
 
 A pump blocks for the first message, takes more without blocking up to a
 batch cap, writes them all, then flushes once. Fan-out encodes a message
@@ -159,11 +171,12 @@ Received parts are frozen binary strings.
    `#receive` returns nil, blocked ones too. Stops listeners if any peer is
    connected.
 2. With messages queued and a `linger` above 0, a linger task drains the send
-   queues for up to `linger` (default forever, like libzmq). Dialers keep
-   redialing, and with no peer yet, listeners stay open, so a late peer still
-   gets the queue. The linger task isn't transient, so the reactor waits for
-   it. Once the reactor exits (the IO thread at process exit, or the Async
-   block that closed the socket returned), an infinite linger lasts
+   queues for up to `linger` (default forever, like libzmq). What arrives
+   meanwhile is discarded, so pumps keep reading. Dialers keep redialing, and
+   with no peer yet, listeners stay open, so a late peer still gets the
+   queue. The linger task isn't transient, so the reactor waits for it. Once
+   the reactor exits (the IO thread at process exit, or the Async block that
+   closed the socket returned), an infinite linger lasts
    `OMQ::Engine.exit_linger` (5 s) more.
 3. Stops listeners and the socket barrier. A TCP or IPC connection then
    shuts down its write side and reads until the peer closes too, for the

@@ -2,6 +2,55 @@
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-29
+
+### Fixed
+
+- A network failure on an open connection, such as `ETIMEDOUT` from
+  `tcp_keepalive` or `EHOSTUNREACH`, no longer kills the socket. It drops
+  the connection and reconnects, like any other loss.
+- Two peers that send each other more than the socket buffers hold no
+  longer stall for good. A read waited for the connection's blocked write,
+  so with both sides writing, neither read any more. DEALER, ROUTER, PAIR,
+  CHANNEL, CLIENT, SERVER and PEER were affected over TCP and IPC.
+- `#close` returns at once when the receive queue is full. A socket with
+  messages left to send took the pump blocked on that queue for a waiting
+  `#receive`, and blocked too, until the peer was gone.
+- A closed socket that still sends keeps reading, and discards what it
+  gets. With a full receive queue it stopped, so two sockets that closed
+  that way waited for each other forever with an unlimited `linger`, and
+  heartbeats didn't notice a dead peer.
+- A failed send no longer loses messages the peer sent before it closed and
+  that weren't read yet, e.g. behind a full receive queue. The connection now
+  ends once its input is read, like in libzmq.
+- One DISH that stops reading no longer holds up the others and the RADIO.
+  Each DISH now has a send queue of its own, and a full one drops, unless
+  `on_mute` is `:block`. RADIO also blocked after `send_hwm` messages while
+  no DISH was connected.
+- `conflate: true` on PUB, XPUB and RADIO keeps the latest message for a slow
+  subscriber, like libzmq. It queued up to `send_hwm` messages first and then
+  dropped the newest, so the subscriber ended on an old value. RADIO keeps the
+  latest message of each group.
+- `OMQ.poll` and `#wait_readable` report no input on a REP that owes a reply,
+  or on a REQ before its request, like libzmq. They raised `StateError`. And
+  finding a message no longer lets the socket send before it received that.
+- An XSUB sends messages that are no subscriptions to every publisher, and an
+  XPUB receives them, like in libzmq. They were dropped, and later parts of
+  such a message that start with a 0 or 1 byte changed the subscriptions.
+- `#connect` raises `ArgumentError` for an `ipc://` path too long for a socket
+  address, like `#bind`. It returned, and the socket died soon after.
+- `RADIO#publish` and `DISH#join` raise `ArgumentError` for a group name over
+  255 bytes, libzmq's limit. Over UDP, a longer one garbled the datagram.
+- Two ROUTERs that connect to each other, or two connects of a ROUTER to the
+  same peer, settle on one connection. They replaced each other's connection
+  for ever. The connect that lost dials again once the other connection ends.
+- What waits for a ROUTER's peer goes to the connection that takes over its
+  identity. It stayed with the old one.
+- A client that closes and connects again under the same identity no longer
+  loses messages that the ROUTER hadn't read yet. The ROUTER reads the
+  replaced connection to its end before it delivers from the newer one, and
+  sends to the newer one at once. libzmq drops the unread messages.
+
 ## [0.31.0] - 2026-12-06
 
 ### Added

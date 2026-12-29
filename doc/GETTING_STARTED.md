@@ -298,8 +298,13 @@ ROUTER is the workhorse of every broker pattern.
 A peer that asks for an identity another peer holds takes it over, and
 the older peer is dropped, like libzmq with `ZMQ_ROUTER_HANDOVER`. A
 worker that reconnects before its old connection was found dead gets
-its identity back at once. Two live peers with the same identity keep
-taking it from each other at every redial. Under CURVE, a peer with
+its identity back at once. What it sent over the old connection still
+arrives, before anything from the new one. That can delay the first
+message of the new one by half a second, if the old one didn't close.
+Two live peers with the same identity keep
+taking it from each other at every redial. Two ROUTERs that connect to
+each other, or a ROUTER that connects to the same peer twice, settle on
+one connection. Under CURVE, a peer with
 another key than the holder's is refused instead.
 
 ```ruby

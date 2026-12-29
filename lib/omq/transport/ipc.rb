@@ -97,6 +97,17 @@ module OMQ
         end
 
 
+        # Checks a connect endpoint. A path too long for a socket address
+        # can never be dialed.
+        #
+        # @param endpoint [String]
+        # @raise [ArgumentError]
+        #
+        def validate_endpoint!(endpoint)
+          ::Socket.sockaddr_un(to_socket_path(parse_path(endpoint)))
+        end
+
+
         # Applies SO_SNDBUF / SO_RCVBUF to +sock+ from the socket's
         # {Options}. No-op when both are nil (OS default).
         #
@@ -200,7 +211,7 @@ module OMQ
           sock_path = IPC.to_socket_path(path)
           sock      = UNIXSocket.new(sock_path)
           IPC.apply_buffer_sizes(sock, @engine.options)
-          @engine.handle_connected(IO::Stream::Buffered.wrap(sock), endpoint: @endpoint)
+          @engine.handle_connected(Stream.wrap(sock), endpoint: @endpoint)
         end
 
       end
@@ -253,7 +264,7 @@ module OMQ
               client = @server.accept
               IPC.apply_buffer_sizes(client, @engine.options)
               Async::Task.current.defer_stop do
-                yield IO::Stream::Buffered.wrap(client)
+                yield Stream.wrap(client)
               end
             rescue *AcceptLoop::RECOVERABLE_ERRORS => error
               client&.close rescue nil

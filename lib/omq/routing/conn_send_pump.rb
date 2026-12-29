@@ -17,7 +17,7 @@ module OMQ
       # @return [Async::Task]
       #
       def self.start(engine, conn, q)
-        engine.spawn_conn_pump_task(conn, annotation: "send pump") do
+        engine.spawn_conn_send_pump_task(conn) do
           batch = []
 
           loop do

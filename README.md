@@ -61,7 +61,7 @@ gem 'omq'
 
 ### Ruby Engines
 
-MRI Ruby 3.3 and 4.0 can use the pure Ruby backend. TruffleRuby and JRuby
+MRI Ruby 3.3 and later can use the pure Ruby backend. TruffleRuby and JRuby
 should use the Rust backend with `backend: :rust`; the pure Ruby backend is
 not supported there because OMQ needs native `Fiber.scheduler` behavior.
 JRuby support uses OMQ.java on Java 25 or newer. The Java gem selects the

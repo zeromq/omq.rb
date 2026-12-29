@@ -4,40 +4,37 @@ module OMQ
   module Routing
     # RADIO socket routing: group-based fan-out to DISH peers.
     #
-    # Like PUB/FanOut but with exact group matching and JOIN/LEAVE
-    # commands instead of SUBSCRIBE/CANCEL.
+    # Like PUB, but with exact group matching and JOIN/LEAVE commands
+    # instead of SUBSCRIBE/CANCEL. Each DISH gets its own bounded send
+    # queue, so one that stops reading loses only its own messages.
     #
     # Messages are sent as two frames on the wire:
     #   group (MORE=1) + body (MORE=0)
     #
     class Radio
+      include FanOut
       include ClosableQueues
 
-      # Sentinel used for UDP connections that have no group filter:
-      # any group is considered a match.
+
+      # The groups a DISH joined, asked like a {PrefixSet}.
       #
-      ANY_GROUPS = Object.new.tap { |o| o.define_singleton_method(:include?) { |_| true } }.freeze
+      class GroupSet < Set
+        alias_method :match?, :include?
+      end
 
 
-      # @return [Async::LimitedQueue]
+      # Used for UDP peers, which can't tell us their groups: any group
+      # is a match.
       #
-      attr_reader :send_queue
-      attr_reader :subscriber_joined
+      ANY_GROUPS = Object.new.tap { |o| o.define_singleton_method(:match?) { |_| true } }.freeze
 
 
       # @param engine [Engine]
       #
       def initialize(engine)
-        @engine            = engine
-        @connections       = [].freeze # copy-on-write: the send pump iterates it while writes yield
-        @groups            = {} # connection => Set of joined groups (or ANY_GROUPS for UDP)
-        @send_queue        = Routing.build_queue(engine.options.send_hwm, :block)
-        @subscriber_joined = Async::Promise.new
-        @on_mute           = engine.options.on_mute
-        @send_pump_started = false
-        @conflate          = engine.options.conflate
-        @written           = Set.new
-        @latest            = {} if @conflate
+        @engine = engine
+        @staged = Routing.build_queue(engine.options.send_hwm, :drop_newest) # until a udp:// peer's name is resolved
+        init_fan_out(engine)
       end
 
 
@@ -57,130 +54,66 @@ module OMQ
       # @param connection [Protocol::ZMTP::Connection]
       #
       def connection_added(connection)
-        @connections = [*@connections, connection].freeze
+        @connections << connection
+
         if connection.respond_to?(:read_frame)
-          @groups[connection] = Set.new
+          @subscriptions[connection] = GroupSet.new
           start_group_listener(connection)
         else
-          @groups[connection] = ANY_GROUPS  # UDP: fan-out to all groups
+          @subscriptions[connection] = ANY_GROUPS
         end
-        start_send_pump unless @send_pump_started
+
+        add_fan_out_send_connection(connection)
+        send_staged
       end
 
 
       # @param connection [Protocol::ZMTP::Connection]
       #
       def connection_removed(connection)
-        @connections = (@connections - [connection]).freeze
-        @groups.delete(connection)
+        @connections.delete(connection)
+        @subscriptions.delete(connection)
+        remove_fan_out_send_connection(connection)
       end
 
 
-      # Enqueues a message for sending.
+      # Queues a message for every peer in its group. A udp:// peer
+      # counts from {Engine#connect} on, like in libzmq, though its host
+      # name may still be looked up.
       #
       # @param parts [Array<String>] [group, body]
       #
       def enqueue(parts)
-        @send_queue.enqueue(parts)
+        if @fan_out_targets.empty? && @engine.dials?("udp")
+          @staged.enqueue(parts)
+        else
+          fan_out_enqueue(parts)
+        end
       end
 
 
-      # True when the send queue is empty.
+      # @return [Boolean] true when all send queues are empty
       #
       def send_queues_drained?
-        @send_queue.empty?
-      end
-
-
-      # @return [Boolean] whether a send wouldn't block on the full send
-      #   queue
-      #
-      def send_room?
-        Routing.room?(@send_queue)
+        @staged.empty? && super
       end
 
 
       private
 
 
-      def muted?(conn)
-        return false if @on_mute == :block
-        q = conn.direct_recv_queue if conn.respond_to?(:direct_recv_queue)
-        q&.respond_to?(:limited?) && q.limited?
-      end
-
-
-      def start_send_pump
-        @send_pump_started = true
-        @engine.spawn_pump_task(annotation: "send pump", parent: @engine.barrier) do
-          batch = []
-
-          loop do
-            @send_pump_idle = true
-            Routing.dequeue_batch(@send_queue, batch) or break
-            @send_pump_idle = false
-
-            @engine.sending_batch { write_batch(batch) }
-            batch.clear
-          end
-        end
-      end
-
-
-      # Writes +batch+ to every connection that joined a message's group,
-      # then flushes each connection written to.
+      # Keeps the latest message of each group. A udp:// peer gets every
+      # group, and the DISH may want only the one a newer message of
+      # another group would replace.
       #
-      def write_batch(batch)
-        @written.clear
+      def build_conflate_queue
+        ConflateQueue.new(@engine.options.send_hwm.to_i, &:first)
+      end
 
-        if @conflate
-          # Keep only the last matching message per connection.
-          @latest.clear
-          batch.each do |parts|
-            group = parts[0]
-            body  = parts[1] || EMPTY_BINARY
-            @connections.each do |conn|
-              next unless @groups[conn]&.include?(group)
-              @latest[conn] = [group, body]
-            end
-          end
-          @latest.each do |conn, msg|
-            next if muted?(conn)
-            begin
-              conn.write_message(msg)
-              @written << conn
-            rescue *CONNECTION_LOST
-            end
-          end
-        else
-          batch.each do |parts|
-            group      = parts[0]
-            body       = parts[1] || EMPTY_BINARY
-            msg        = [group, body]
-            wire_bytes = nil
 
-            @connections.each do |conn|
-              next unless @groups[conn]&.include?(group)
-              next if muted?(conn)
-              begin
-                if conn.respond_to?(:curve?) && conn.curve?
-                  conn.write_message(msg)
-                elsif conn.respond_to?(:write_wire)
-                  wire_bytes ||= Protocol::ZMTP::Codec::Frame.encode_message(msg)
-                  conn.write_wire(wire_bytes)
-                else
-                  conn.write_message(msg)
-                end
-                @written << conn
-              rescue *CONNECTION_LOST
-              end
-            end
-          end
-        end
-
-        @written.each do |conn|
-          conn.flush
-        rescue *CONNECTION_LOST
+      def send_staged
+        while (parts = @staged.dequeue(timeout: 0))
+          fan_out_enqueue(parts)
         end
       end
 
@@ -190,15 +123,14 @@ module OMQ
           loop do
             frame = conn.read_frame
             next unless frame.command?
+
             cmd = Protocol::ZMTP::Codec::Command.from_body(frame.body)
+
             case cmd.name
             when "JOIN"
-              groups = @groups[conn] or next
-              Routing.check_peer_subscriptions!(groups, cmd.data, @engine.options.max_peer_subscriptions)
-              groups.add(cmd.data)
-              @subscriber_joined.resolve(conn) unless @subscriber_joined.resolved?
+              on_subscribe(conn, cmd.data)
             when "LEAVE"
-              @groups[conn]&.delete(cmd.data)
+              on_cancel(conn, cmd.data)
             end
           end
         end

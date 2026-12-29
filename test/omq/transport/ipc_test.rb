@@ -74,6 +74,25 @@ class OMQTransportIPCTest < Minitest::Spec
       end
     end
 
+    it "refuses to connect to a path too long for a socket address" do
+      ["ipc:///tmp/#{"x" * 200}", "ipc://@#{"x" * 200}"].each do |endpoint|
+        Async do
+          push = OMQ::PUSH.new(nil, linger: 0)
+          assert_raises(ArgumentError) { push.connect(endpoint) }
+
+          # The socket still works.
+          pull = OMQ::PULL.new
+          push.connect("tcp://127.0.0.1:#{pull.bind("tcp://127.0.0.1:0").port}")
+          push << "ok"
+          assert_equal ["ok"], pull.receive
+        ensure
+          push&.close
+          pull&.close
+        end
+      end
+    end
+
+
     it "applies sndbuf and rcvbuf to dialed and accepted connections" do
       Async do
         pull = OMQ::PULL.new

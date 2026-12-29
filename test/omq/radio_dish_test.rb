@@ -102,6 +102,64 @@ class OMQRadioDishTest < Minitest::Spec
       end
     end
 
+    it "refuses group names over 255 bytes, which no message can carry" do
+      Async do
+        radio = OMQ::RADIO.new
+        dish  = OMQ::DISH.new
+
+        assert_raises(ArgumentError) { dish.join("ä" * 128) }
+        assert_raises(ArgumentError) { radio.publish("g" * 256, "body") }
+        assert_raises(ArgumentError) { radio.send("body", group: "g" * 256) }
+
+        dish.join("g" * 255)
+        radio.publish("g" * 255, "body")
+      ensure
+        radio&.close
+        dish&.close
+      end
+    end
+
+
+    it "serves other peers while one stops reading" do
+      Async do |task|
+        radio        = OMQ::RADIO.new
+        radio.sndbuf = 65_536
+        port         = radio.bind("tcp://127.0.0.1:0").port
+
+        stuck = raw_zmtp_peer(port, "DISH")
+        stuck.send_command(Protocol::ZMTP::Codec::Command.join("g"))
+        radio.subscriber_joined.wait
+
+        dish = OMQ::DISH.new(nil, group: "g")
+        dish.connect("tcp://127.0.0.1:#{port}")
+        wait_until { radio.publish("g", "ready"); dish.wait_readable(0) }
+
+        # More than the stuck peer's socket buffers hold.
+        body     = "x" * 65_536
+        receiver = task.async { nil until dish.receive == ["g", "last"] }
+        200.times { radio.publish("g", body) }
+        radio.publish("g", "last")
+        receiver.wait
+      ensure
+        radio&.stop
+        dish&.close
+        stuck&.close
+      end
+    end
+
+
+    it "drops messages while there is no peer" do
+      Async do |task|
+        radio = OMQ::RADIO.bind("tcp://127.0.0.1:0")
+        2_000.times { radio.publish("g", "nobody") }
+        radio.close
+        assert_predicate radio.engine, :torn_down?
+      ensure
+        radio&.stop
+      end
+    end
+
+
     it "supports group: kwarg in DISH constructor" do
       Sync do
         radio = OMQ::RADIO.bind("ruby://rd-6")

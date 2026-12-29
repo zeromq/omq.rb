@@ -380,6 +380,17 @@ module OMQ
     end
 
 
+    # Waits while the routing strategy doesn't want +endpoint+ redialed
+    # (ROUTER, when another connection to the same peer replaced it).
+    #
+    # @param endpoint [String]
+    # @return [void]
+    #
+    def await_dial_turn(endpoint)
+      @routing.await_dial_turn(endpoint) if @routing.respond_to?(:await_dial_turn)
+    end
+
+
     # @param conn [Protocol::ZMTP::Connection, Transport::Inproc::Pipe]
     # @return [String, nil] the endpoint this socket dialed to get +conn+,
     #   nil for an accepted connection
@@ -387,6 +398,25 @@ module OMQ
     def dialed_endpoint(conn)
       lifecycle = @connections[conn]
       lifecycle.endpoint if lifecycle&.dialed?
+    end
+
+
+    # @param conn [Protocol::ZMTP::Connection, Transport::Inproc::Pipe]
+    # @return [Float, nil] monotonic time the transport connected
+    #
+    def connection_started_at(conn)
+      @connections[conn]&.started_at
+    end
+
+
+    # Ends +conn+ once the block returns, or once its input ends.
+    #
+    # @param conn [Protocol::ZMTP::Connection, Transport::Inproc::Pipe]
+    # @param reason [Exception] for the :disconnected monitor event
+    # @return [void]
+    #
+    def read_to_end(conn, reason, &block)
+      @connections[conn]&.read_to_end(reason, &block)
     end
 
 
@@ -398,6 +428,15 @@ module OMQ
       return false unless endpoint && @dialers.key?(endpoint)
 
       !@lifecycle.closed? && @lifecycle.reconnect_enabled && !@lifecycle.parent_finished?
+    end
+
+
+    # @param scheme [String] e.g. "udp"
+    # @return [Boolean] true if this socket connects to an endpoint of
+    #   that transport
+    #
+    def dials?(scheme)
+      @dialers.each_key.any? { |endpoint| endpoint.start_with?("#{scheme}://") }
     end
 
 
@@ -471,12 +510,20 @@ module OMQ
 
 
     # Waits until a message can be received, and keeps it for the next
-    # {#dequeue_recv}. Also returns once the socket is closed.
+    # {#dequeue_recv}. Also returns once the socket is closed. A REP that
+    # owes a reply has no message until it sent that, and a REQ none until
+    # it sent a request.
     #
     # @return [true]
     #
     def wait_readable
       return true if @requeued && !@requeued.empty?
+
+      if routing.respond_to?(:wait_recv)
+        routing.wait_recv
+        raise @fatal_error if @fatal_error
+        return true
+      end
 
       msg = dequeue_recv
       requeue_recv(msg) if msg
@@ -726,7 +773,7 @@ module OMQ
         done      = Async::Promise.new
         transport = endpoint ? transport_for(endpoint) : nil
         lifecycle = ConnectionLifecycle.new(self, endpoint: endpoint, done: done, transport: transport, dialed: !as_server)
-        lifecycle.handshake!(io, as_server: as_server)
+        lifecycle.handshake!(Transport::Stream.for(io), as_server: as_server)
         done.wait
       rescue Async::Stop, Async::Cancel
         # socket barrier stopped — cascade teardown
@@ -811,10 +858,17 @@ module OMQ
 
     # Wakes receives blocked when the socket starts lingering: they
     # return nil, like later ones. The receive queue stays open for the
-    # pumps until teardown.
+    # pumps until teardown, and what they put in is discarded.
     #
     def wake_receivers
-      @routing.wake_receivers if @routing.respond_to?(:wake_receivers)
+      if @routing.respond_to?(:discard_received)
+        @routing.wake_receivers do
+          @lifecycle.barrier.async(transient: true, annotation: "discard received") do
+            @routing.discard_received
+          end
+        end
+      end
+
       wake_writers
     end
 

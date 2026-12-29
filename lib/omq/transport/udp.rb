@@ -197,7 +197,8 @@ module OMQ
         # @param parts [Array<String>] [group, body]
         #
         # Drops what UDP can't carry: a datagram over
-        # {MAX_DATAGRAM_SIZE}, or one the OS refuses as too large.
+        # {MAX_DATAGRAM_SIZE}, one the OS refuses as too large, or one
+        # for a host that can't be reached.
         #
         def write_message(parts)
           group, body = parts
@@ -205,11 +206,19 @@ module OMQ
           return if datagram.bytesize > MAX_DATAGRAM_SIZE
 
           @socket.send(datagram, 0, @sockaddr)
-        rescue Errno::ECONNREFUSED, Errno::ENETUNREACH, Errno::EMSGSIZE
+        rescue Errno::EMSGSIZE, Errno::ECONNREFUSED, Errno::EHOSTDOWN, Errno::EHOSTUNREACH, Errno::ENETDOWN, Errno::ENETUNREACH
           # UDP fire-and-forget — drop silently
         end
 
         alias send_message write_message
+
+
+        # @param messages [Array<Array<String>>]
+        #
+        def write_messages(messages)
+          messages.each { |parts| write_message(parts) }
+        end
+
 
         # No-op; UDP datagrams are sent immediately.
         def flush
