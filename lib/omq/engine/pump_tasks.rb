@@ -70,13 +70,15 @@ module OMQ
       # failed write doesn't end the connection: messages the peer sent
       # before it closed may still wait to be read. The pump stops, and
       # the connection ends once its reader gets to the end of the input,
-      # as in libzmq.
+      # as in libzmq. The same goes for a pump whose queue closed because
+      # the connection only receives now.
       #
       # @param conn [Protocol::ZMTP::Connection, Transport::Inproc::Pipe]
       #
       def spawn_conn_send_pump_task(conn)
         spawn_conn_pump_task(conn, annotation: "send pump") do
           yield
+          sleep if @connections[conn]&.read_only?
         rescue *CONNECTION_LOST => error
           raise unless conn.respond_to?(:read_frame) && @connections.key?(conn)
 

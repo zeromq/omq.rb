@@ -79,7 +79,7 @@ class OMQRouterContestedDialTest < Minitest::Spec
       end
 
       assert_operator count, :<, 10
-      assert_equal [1, 1], [a, b].map(&:connection_count)
+      wait_until { [a, b].map(&:connection_count) == [1, 1] }
       assert_reaches a, b
       assert_reaches b, a
     ensure

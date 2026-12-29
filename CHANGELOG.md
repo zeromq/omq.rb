@@ -44,6 +44,10 @@
   for ever. The connect that lost dials again once the other connection ends.
 - What waits for a ROUTER's peer goes to the connection that takes over its
   identity. It stayed with the old one.
+- A client that closes and connects again under the same identity no longer
+  loses messages that the ROUTER hadn't read yet. The ROUTER reads the
+  replaced connection to its end before it delivers from the newer one, and
+  sends to the newer one at once. libzmq drops the unread messages.
 
 ## [0.31.0] - 2026-12-06
 

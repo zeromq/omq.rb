@@ -12,6 +12,12 @@ module OMQ
     # again. OMQ flushes after each batch itself.
     #
     class Stream < IO::Stream::Buffered
+      # @return [Integer] reads from the socket, to notice that a large
+      #   message makes progress
+      #
+      attr_reader :reads
+
+
       # Converts the plain buffered stream of a transport plugin.
       #
       # @param io [IO::Stream::Buffered, Object] a stream nothing was read
@@ -20,6 +26,12 @@ module OMQ
       #
       def self.for(io)
         io.instance_of?(IO::Stream::Buffered) ? wrap(io.io) : io
+      end
+
+
+      def initialize(...)
+        super
+        @reads = 0
       end
 
 
@@ -40,6 +52,7 @@ module OMQ
         super
       ensure
         @reader = nil
+        @reads += 1
       end
 
     end

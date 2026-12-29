@@ -12,15 +12,21 @@ module OMQ
     # queue across reconnects ({IdentityRouting}).
     #
     # A peer asking for an identity another peer holds takes it over,
-    # and the older peer is dropped, like libzmq with
-    # +ZMQ_ROUTER_HANDOVER+. So a peer that reconnects before its old
-    # connection was found dead gets its identity back at once. A peer
-    # with another CURVE key than the holder's is refused instead.
+    # and the older connection is read to its end and dropped, like
+    # libzmq with +ZMQ_ROUTER_HANDOVER+, which doesn't read on. So a peer
+    # that reconnects before its old connection was found dead gets its
+    # identity back at once ({Handover}). A peer with another CURVE key
+    # than the holder's is refused instead.
     #
     class Router
       include ClosableQueues
       include IdentityRouting
       include ContestedDials
+
+      # Connects of two ROUTERs to each other are ready within this many
+      # seconds.
+      RIVALRY = 2
+
 
       # @return [Async::LimitedQueue]
       #
@@ -35,6 +41,7 @@ module OMQ
         @next_routing_id = SecureRandom.random_number(1 << 32)
         init_identity_routing(engine)
         init_contested_dials
+        @handover = Handover.new(engine, @recv_queue)
       end
 
 
@@ -72,13 +79,17 @@ module OMQ
         note_start(connection)
         route    = attach_route(connection, peer_id)
         identity = route.id
-        @engine.start_recv_pump(connection, @recv_queue) { |msg| [identity, *msg] }
+        rivals   = holder && rivals?(holder, connection)
 
         move_queued(older, route) if older && !older.equal?(route)
 
+        # Before the holder goes: that yields, and yet another connection
+        # may replace this one meanwhile.
+        @handover.receive_from(connection, identity)
+
         if holder
           contested(route, older)
-          hand_over(holder, identity)
+          hand_over(older, holder, now: rivals)
         end
       end
 
@@ -88,6 +99,7 @@ module OMQ
       def connection_removed(connection)
         note_loss(connection)
         detach_route(connection)
+        @handover.connection_removed(connection)
       end
 
 
@@ -146,16 +158,35 @@ module OMQ
       end
 
 
-      # Drops +connection+, whose identity a newer peer took. It would
-      # keep delivering under an identity that routes to the newer one.
-      # The newer peer is routed first, so a send never finds the
+      # Lets go of the connection of +older+, whose identity a newer peer
+      # took. The newer peer is routed first, so a send never finds the
       # identity unroutable meanwhile.
       #
-      def hand_over(connection, identity)
-        error = PeerRefusedError.new("ROUTER identity #{identity.inspect} taken over by a newer peer")
+      # @param older [IdentityRouting::Route]
+      # @param conn [Protocol::ZMTP::Connection, Transport::Inproc::Pipe]
+      # @param now [Boolean] drop it without reading it to its end
+      #
+      def hand_over(older, conn, now:)
+        error = PeerRefusedError.new("ROUTER identity #{older.id.inspect} taken over by a newer peer")
 
-        @engine.record_disconnect_reason(connection, error)
-        @engine.connection_lost(connection)
+        if now
+          @engine.record_disconnect_reason(conn, error)
+          @engine.connection_lost(conn)
+        else
+          @handover.read_to_end(conn, error)
+          older.queue.close unless older.endpoint # kept for the redial
+        end
+      end
+
+
+      # Whether two connections come from two ROUTERs that connected to
+      # each other at once. The other one may keep the connection that
+      # this one gives up. If each read on, neither would end while both
+      # send.
+      #
+      def rivals?(holder, newer)
+        !@engine.dialed_endpoint(holder) != !@engine.dialed_endpoint(newer) &&
+          Async::Clock.now - @started[holder] < RIVALRY
       end
 
 

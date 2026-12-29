@@ -10,6 +10,7 @@ require_relative "routing/closable_queues"
 require_relative "routing/prefix_set"
 require_relative "routing/identity_routing"
 require_relative "routing/contested_dials"
+require_relative "routing/handover"
 
 module OMQ
   # Routing strategies for each ZMQ socket type.

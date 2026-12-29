@@ -409,6 +409,17 @@ module OMQ
     end
 
 
+    # Ends +conn+ once the block returns, or once its input ends.
+    #
+    # @param conn [Protocol::ZMTP::Connection, Transport::Inproc::Pipe]
+    # @param reason [Exception] for the :disconnected monitor event
+    # @return [void]
+    #
+    def read_to_end(conn, reason, &block)
+      @connections[conn]&.read_to_end(reason, &block)
+    end
+
+
     # @param endpoint [String, nil]
     # @return [Boolean] true if a lost connection to +endpoint+ gets
     #   redialed

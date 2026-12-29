@@ -128,6 +128,13 @@ reconnects, like a libzmq pipe. Sends to a dialed peer that is down wait for
 the redial; `#disconnect` and `#close` drop them. Accepted peers lose their
 queue with the connection.
 
+When a ROUTER identity goes over to a newer connection, the newer one sends
+right away, but delivers only once the replaced one was read to its end: its
+client may have closed and connected again. libzmq drops what it hasn't read
+yet. The replaced connection ends when its client closes, after half a second
+of silence, after 30 seconds of waiting for input, or after 64 MiB. Waiting
+for the application doesn't count (`Routing::Handover`).
+
 When connects of ROUTERs lead to a peer that another connection already
 reaches, the newer connection takes the identity over. The replaced dial
 waits until that one ends, or two ROUTERs that connect to each other would
